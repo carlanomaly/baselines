@@ -4,7 +4,7 @@ Baseline anomaly-detection methods for the **CarlAnomaly** benchmark (multimodal
 anomaly detection for autonomous driving, built on CARLA simulator data).
 
 > **Baseline code only.** This repository depends on the
-> [`carlanomaly`](https://github.com/carlanomaly/carlanomaly) data-loading /
+> [`carlanomaly`](https://github.com/carlanomaly/devkit) data-loading /
 > evaluation framework and the CarlAnomaly dataset, neither of which is included
 > here.
 
@@ -14,7 +14,7 @@ anomaly detection for autonomous driving, built on CARLA simulator data).
 pip install -r requirements.txt
 ```
 
-This installs the [`carlanomaly`](https://github.com/carlanomaly/carlanomaly)
+This installs the [`carlanomaly`](https://github.com/carlanomaly/devkit)
 dev kit (plus `torchvision` and `tqdm`). Download the dataset from the
 [project website](https://carlanomaly.github.io/download/). Run the scripts from
 the repository root, e.g.:
