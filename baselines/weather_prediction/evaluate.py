@@ -1,8 +1,8 @@
 """Evaluate weather predictor on test/normal split. Reports per-column MAE/RMSE.
 
 Usage:
-    python baselines/weather_pred/evaluate.py [--gpu 0] [--batch-size 128]
-    python baselines/weather_pred/evaluate.py --cache-root ./weather_cache_rgb224
+    python baselines/weather_prediction/evaluate.py [--gpu 0] [--batch-size 128]
+    python baselines/weather_prediction/evaluate.py --cache-root ./weather_cache_rgb224
 """
 
 from __future__ import annotations
@@ -24,10 +24,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.weather import WeatherDataset
-from baselines.weather_pred.model import WeatherPredictor
+from baselines.weather_prediction.model import WeatherPredictor
 
 DATA_ROOT = Path("./data")
-CHECKPOINT_DIR = DATA_ROOT / "baselines" / "weather_pred" / "checkpoints"
+CHECKPOINT_DIR = DATA_ROOT / "baselines" / "weather_prediction" / "checkpoints"
 CKPT_PATH = CHECKPOINT_DIR / "weather_resnet18.pt"
 DEFAULT_CACHE = Path("./weather_cache_rgb224")
 
@@ -108,7 +108,7 @@ def main() -> None:
     index = ScenarioIndex(DATA_ROOT, split="test_normal", clip_len=1, stride=1)
     print(f"Total frames: {len(index)}", flush=True)
 
-    weather_ds = WeatherDataset(index)
+    weather_ds = WeatherDataset(index=index)
     eval_ds = WeatherEvalPair(index, weather_ds, target_idx, img_size, cache_root)
 
     loader = DataLoader(

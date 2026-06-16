@@ -4,10 +4,10 @@ The model takes T context frames and predicts the next frame.
 At test time, per-pixel prediction error is used as the anomaly score.
 
 Usage (single GPU):
-    python baselines/ffp/train.py [--epochs 1] [--batch-size 8] [--gpu 0]
+    python baselines/frame_prediction/train.py [--epochs 1] [--batch-size 8] [--gpu 0]
 
 Usage (multi-GPU via DDP):
-    torchrun --nproc_per_node=4 baselines/ffp/train.py [--epochs 1] [--batch-size 8]
+    torchrun --nproc_per_node=4 baselines/frame_prediction/train.py [--epochs 1] [--batch-size 8]
 """
 
 from __future__ import annotations
@@ -33,10 +33,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.rgb import RGBDataset
-from baselines.ffp.model import UNetFFP
+from baselines.frame_prediction.model import UNetFFP
 
 DATA_ROOT = Path("./data")
-CHECKPOINT_DIR = DATA_ROOT / "baselines" / "ffp" / "checkpoints"
+CHECKPOINT_DIR = DATA_ROOT / "baselines" / "frame_prediction" / "checkpoints"
 
 TARGET_H, TARGET_W = 540, 960
 
@@ -141,7 +141,7 @@ def main() -> None:
     parser.add_argument("--gdl-weight", type=float, default=1.0)
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=500)
-    parser.add_argument("--log-dir", type=str, default=str(DATA_ROOT / "baselines" / "ffp" / "runs"))
+    parser.add_argument("--log-dir", type=str, default=str(DATA_ROOT / "baselines" / "frame_prediction" / "runs"))
     args = parser.parse_args()
 
     # ── DDP or single-GPU setup ───────────────────────────────────────
@@ -174,7 +174,7 @@ def main() -> None:
     if rank == 0:
         print(f"Train: {len(train_items)} clips, Val: {len(val_items)} clips", flush=True)
 
-    rgb_ds = RGBDataset(index, direction="front")
+    rgb_ds = RGBDataset(index=index, direction="front")
     full_ds = FFPDataset(rgb_ds, context_frames=args.context_frames)
 
     train_subset = Subset(full_ds, train_items)

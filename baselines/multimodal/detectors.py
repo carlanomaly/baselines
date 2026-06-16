@@ -29,7 +29,7 @@ from tqdm import tqdm
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.rgb import RGBDataset
-from baselines.pointnet.model import PointNetSeg
+from baselines.lidar_segmentation.model import PointNetSeg
 
 FrameKey = Tuple[str, int]
 TARGET_H, TARGET_W = 540, 960
@@ -57,7 +57,7 @@ class _SegScoreDataset(Dataset):
 
     def __init__(self, index: ScenarioIndex) -> None:
         self._index = index
-        self._rgb = RGBDataset(index, direction="front")
+        self._rgb = RGBDataset(index=index, direction="front")
 
     def __len__(self) -> int:
         return len(self._index)

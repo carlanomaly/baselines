@@ -3,8 +3,8 @@
 Run once before training. Idempotent — skips already-cached files.
 
 Usage:
-    python baselines/weather_pred/cache_images.py [--workers 32] [--quality 85]
-    python baselines/weather_pred/cache_images.py --out-root ./weather_cache_rgb224
+    python baselines/weather_prediction/cache_images.py [--workers 32] [--quality 85]
+    python baselines/weather_prediction/cache_images.py --out-root ./weather_cache_rgb224
 """
 
 from __future__ import annotations

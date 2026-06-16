@@ -3,7 +3,7 @@
 At test time the MSP baseline scores each point as 1 - max(softmax(logits)).
 
 Usage:
-    python baselines/pointnet/train.py [--epochs 1] [--batch-size 16] [--gpu 0]
+    python baselines/lidar_segmentation/train.py [--epochs 1] [--batch-size 16] [--gpu 0]
 """
 
 from __future__ import annotations
@@ -27,11 +27,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.pointcloud import PointCloudDataset
-from baselines.pointnet.model import PointNetSeg
+from baselines.lidar_segmentation.model import PointNetSeg
 
 DATA_ROOT = Path("./data")
-CLASS_MAP_PATH = DATA_ROOT / "baselines" / "msp" / "class_map.json"
-CHECKPOINT_DIR = DATA_ROOT / "baselines" / "pointnet" / "checkpoints"
+CLASS_MAP_PATH = DATA_ROOT / "baselines" / "rgb_segmentation" / "class_map.json"
+CHECKPOINT_DIR = DATA_ROOT / "baselines" / "lidar_segmentation" / "checkpoints"
 
 
 # ─── augmentations ────────────────────────────────────────────────
@@ -223,7 +223,7 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=16)
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=500)
-    parser.add_argument("--log-dir", type=str, default=str(DATA_ROOT / "baselines" / "pointnet" / "runs"))
+    parser.add_argument("--log-dir", type=str, default=str(DATA_ROOT / "baselines" / "lidar_segmentation" / "runs"))
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -241,7 +241,7 @@ def main() -> None:
     train_items, val_items = _split_by_scenario(index, args.val_fraction)
     print(f"Train: {len(train_items)} frames, Val: {len(val_items)} frames", flush=True)
 
-    pc_ds = PointCloudDataset(index)
+    pc_ds = PointCloudDataset(index=index)
     full_ds = PointCloudTrainDataset(pc_ds, class_map, num_points=args.num_points, train=True)
     val_ds = PointCloudValDataset(pc_ds, class_map)
 

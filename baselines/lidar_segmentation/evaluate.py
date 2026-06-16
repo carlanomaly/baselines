@@ -1,11 +1,13 @@
 """Evaluate the PointNet baseline on the CarlAnomaly test set (LiDAR).
 
 For each point, the anomaly score is the **MaxLogit** score ``-max_c logits``
-(Hendrycks et al., 2022); higher means more anomalous. Frame-level score is max
-over all points (derived by the evaluator).
+(Hendrycks et al., 2022); higher means more anomalous. Point AUROC/AUPR/FPR95
+are pooled over every point in the test split (all frames, including anomaly-free
+ones), not averaged per frame. Frame-level score is max over all points (derived
+by the evaluator).
 
 Usage:
-    python baselines/pointnet/evaluate.py [--batch-size 8] [--gpu 0]
+    python baselines/lidar_segmentation/evaluate.py [--batch-size 8] [--gpu 0]
 """
 
 from __future__ import annotations
@@ -31,10 +33,10 @@ from carlanomaly.evaluator import (
     ObservationEvaluator,
     ScenarioEvaluator,
 )
-from baselines.pointnet.model import PointNetSeg
+from baselines.lidar_segmentation.model import PointNetSeg
 
 DATA_ROOT = Path("./data")
-CHECKPOINT_DIR = DATA_ROOT / "baselines" / "pointnet" / "checkpoints"
+CHECKPOINT_DIR = DATA_ROOT / "baselines" / "lidar_segmentation" / "checkpoints"
 
 
 class EvalDataset(Dataset):
@@ -211,12 +213,12 @@ def main() -> None:
     print("=" * 60)
     pprint.pprint(results, width=80)
 
-    out_path = DATA_ROOT / "baselines" / "pointnet" / "results.json"
+    out_path = DATA_ROOT / "baselines" / "lidar_segmentation" / "results.json"
     with open(out_path, "w") as f:
         json.dump(results, f, indent=2)
     print(f"\nResults saved to {out_path}", flush=True)
 
-    out_dir = DATA_ROOT / "baselines" / "pointnet"
+    out_dir = DATA_ROOT / "baselines" / "lidar_segmentation"
     sensor_eval.to_dataframe().to_feather(out_dir / "scores_sensor.feather")
     obs_eval.to_dataframe().to_feather(out_dir / "scores_observation.feather")
     scenario_eval.to_dataframe().to_feather(out_dir / "scores_scenario.feather")

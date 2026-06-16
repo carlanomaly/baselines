@@ -1,7 +1,7 @@
 """Train a DeepLabV3-ResNet50 for semantic segmentation on CarlAnomaly (front camera).
 
 Usage:
-    python baselines/msp/train.py [--epochs 1] [--batch-size 16] [--lr 1e-4] [--gpu 0]
+    python baselines/rgb_segmentation/train.py [--epochs 1] [--batch-size 16] [--lr 1e-4] [--gpu 0]
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ from carlanomaly.datasets.rgb import RGBDataset
 from carlanomaly.datasets.segmentation import SegmentationDataset
 
 DATA_ROOT = Path("./data")
-CLASS_MAP_PATH = DATA_ROOT / "baselines" / "msp" / "class_map.json"
-CHECKPOINT_DIR = DATA_ROOT / "baselines" / "msp" / "checkpoints"
+CLASS_MAP_PATH = DATA_ROOT / "baselines" / "rgb_segmentation" / "class_map.json"
+CHECKPOINT_DIR = DATA_ROOT / "baselines" / "rgb_segmentation" / "checkpoints"
 
 TARGET_H, TARGET_W = 540, 960
 
@@ -156,7 +156,7 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=500)
-    parser.add_argument("--log-dir", type=str, default=str(DATA_ROOT / "baselines" / "msp" / "runs"))
+    parser.add_argument("--log-dir", type=str, default=str(DATA_ROOT / "baselines" / "rgb_segmentation" / "runs"))
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -174,8 +174,8 @@ def main() -> None:
     train_items, val_items = _split_by_scenario(index, args.val_fraction)
     print(f"Train: {len(train_items)} frames, Val: {len(val_items)} frames", flush=True)
 
-    rgb_ds = RGBDataset(index, direction="front")
-    seg_ds = SegmentationDataset(index, direction="front")
+    rgb_ds = RGBDataset(index=index, direction="front")
+    seg_ds = SegmentationDataset(index=index, direction="front")
     full_ds = SegTrainDataset(rgb_ds, seg_ds, class_map)
 
     train_loader = DataLoader(

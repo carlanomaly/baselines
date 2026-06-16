@@ -20,19 +20,19 @@ dev kit (plus `torchvision` and `tqdm`). Download the dataset from the
 the repository root, e.g.:
 
 ```bash
-python baselines/msp/train.py --gpu 0 --batch-size 16
-python baselines/msp/evaluate.py --gpu 0
+python baselines/rgb_segmentation/train.py --gpu 0 --batch-size 16
+python baselines/rgb_segmentation/evaluate.py --gpu 0
 ```
 
 ## Baselines
 
 | Dir | Method | Anomaly score |
 |-----|--------|---------------|
-| `msp/` | DeepLabV3-ResNet50 semantic segmentation | per-pixel **MaxLogit** (`-max_c logits`) |
-| `pointnet/` | PointNet per-point segmentation (LiDAR) | per-point **MaxLogit** |
-| `ffp/` | U-Net future-frame prediction | per-pixel MSE (`(pred − target)²`) |
+| `rgb_segmentation/` | DeepLabV3-ResNet50 semantic segmentation | per-pixel **MaxLogit** (`-max_c logits`) |
+| `lidar_segmentation/` | PointNet per-point segmentation (LiDAR) | per-point **MaxLogit** |
+| `frame_prediction/` | U-Net future-frame prediction | per-pixel MSE (`(pred − target)²`) |
 | `multimodal/` | late fusion of seg / point / collision / weather detectors | per-scenario quantile-then-max fusion |
-| `weather_pred/` | weather-prediction baseline | — |
+| `weather_prediction/` | weather-prediction baseline | — |
 
 Each baseline provides `train.py` and/or `evaluate.py` plus a `model.py`.
 

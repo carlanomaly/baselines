@@ -1,17 +1,19 @@
-"""Evaluate the segmentation baseline on the CarlAnomaly test set (front camera).
+"""Evaluate the future frame prediction baseline on CarlAnomaly (front camera).
 
-For each pixel, the anomaly score is the **MaxLogit** score ``-max_c logits``
-(Hendrycks et al., 2022); higher means more anomalous. Frame-level score is
-derived as max over all pixels by the evaluator.
+For each pixel, the anomaly score is the squared prediction error.
+Pixel AUROC/AUPR/FPR95 are pooled over every pixel in the test split (all
+frames, including anomaly-free ones), not averaged per frame. Frame-level score
+is derived as max over all pixels by the evaluator.
 
 Usage:
-    python baselines/msp/evaluate.py [--batch-size 16] [--gpu 0]
+    python baselines/frame_prediction/evaluate.py [--batch-size 16] [--gpu 0]
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import pprint
 import sys
 from pathlib import Path
@@ -19,63 +21,55 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
-from torchvision.models.segmentation import deeplabv3_resnet50
 from tqdm import tqdm
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.rgb import RGBDataset
-from carlanomaly.datasets.segmentation import SegmentationDataset
 from carlanomaly.evaluator import (
     PixelEvaluator,
     SensorEvaluator,
     ObservationEvaluator,
     ScenarioEvaluator,
 )
+from baselines.frame_prediction.model import UNetFFP
 
 DATA_ROOT = Path("./data")
-CHECKPOINT_DIR = DATA_ROOT / "baselines" / "msp" / "checkpoints"
+CHECKPOINT_DIR = DATA_ROOT / "baselines" / "frame_prediction" / "checkpoints"
 
 TARGET_H, TARGET_W = 540, 960
 ORIG_H, ORIG_W = 1080, 1920
 
 
 class EvalDataset(Dataset):
-    """Wraps RGB + segmentation for evaluation. Anomaly labels are loaded by
-    the evaluators themselves."""
+    """Wraps RGB clips for FFP evaluation. Anomaly labels are loaded by the
+    evaluators themselves."""
 
-    def __init__(self, index: ScenarioIndex, class_map: dict[int, int]) -> None:
+    def __init__(self, index: ScenarioIndex, context_frames: int) -> None:
         self._index = index
-        self._rgb = RGBDataset(index, direction="front")
-        self._seg = SegmentationDataset(index, direction="front")
-        lut = torch.zeros(256, dtype=torch.long)
-        for orig, contiguous in class_map.items():
-            lut[int(orig)] = contiguous
-        self._class_lut = lut
+        self._T = context_frames
+        self._rgb = RGBDataset(index=index, direction="front")
 
     def __len__(self) -> int:
         return len(self._index)
 
     def __getitem__(self, idx: int) -> dict:
         rec, _ = self._index[idx]
-        frame_id = self._index.frames_for(idx)[0]
-        rgb = self._rgb[idx].squeeze(0)
-        rgb = F.interpolate(
-            rgb.unsqueeze(0), size=(TARGET_H, TARGET_W),
-            mode="bilinear", align_corners=False,
-        ).squeeze(0)
+        clip = self._rgb[idx]  # (T+1, 3, H, W)
 
-        seg = self._seg[idx]["semantic"].squeeze(0)  # (H, W) original res
-        seg = F.interpolate(
-            seg.float().unsqueeze(0).unsqueeze(0),
-            size=(TARGET_H, TARGET_W), mode="nearest",
-        ).squeeze(0).squeeze(0).long()
-        seg_labels = self._class_lut[seg]
+        clip_small = F.interpolate(
+            clip, size=(TARGET_H, TARGET_W), mode="bilinear", align_corners=False,
+        )
+        context = clip_small[: self._T].reshape(-1, TARGET_H, TARGET_W)  # (3T, H, W)
+        target = clip_small[self._T]  # (3, H, W)
+
+        # The scored frame is the predicted (last) frame of the clip.
+        frame_id = self._index.frames_for(idx)[self._T]
 
         return {
-            "rgb": rgb,
-            "seg_labels": seg_labels,
+            "context": context,
+            "target": target,
             "scenario_id": str(rec.path),
             "frame_id": frame_id,
         }
@@ -83,8 +77,8 @@ class EvalDataset(Dataset):
 
 def eval_collate(batch: list[dict]) -> dict:
     return {
-        "rgb": torch.stack([b["rgb"] for b in batch]),
-        "seg_labels": torch.stack([b["seg_labels"] for b in batch]),
+        "context": torch.stack([b["context"] for b in batch]),
+        "target": torch.stack([b["target"] for b in batch]),
         "scenario_id": [b["scenario_id"] for b in batch],
         "frame_id": [b["frame_id"] for b in batch],
     }
@@ -97,25 +91,12 @@ _REDUCE = {
 }
 
 
-def build_model(num_classes: int) -> torch.nn.Module:
-    model = deeplabv3_resnet50(weights=None, aux_loss=True)
-    model.classifier[4] = torch.nn.Conv2d(256, num_classes, kernel_size=1)
-    model.aux_classifier[4] = torch.nn.Conv2d(256, num_classes, kernel_size=1)
-    return model
-
-
-def _confusion_matrix(pred: torch.Tensor, target: torch.Tensor, num_classes: int, ignore_index: int = 0) -> torch.Tensor:
-    mask = target != ignore_index
-    idx = num_classes * target[mask] + pred[mask]
-    return torch.bincount(idx, minlength=num_classes ** 2).reshape(num_classes, num_classes)
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=8)
-    parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "deeplabv3_r50_msp.pt"))
+    parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "unet_ffp.pt"))
     parser.add_argument("--reduction", type=str, default="max", choices=["max", "mean", "min"])
     args = parser.parse_args()
 
@@ -123,22 +104,22 @@ def main() -> None:
 
     print(f"Loading checkpoint from {args.checkpoint}", flush=True)
     ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-    num_classes = ckpt["num_classes"]
-    class_map = ckpt["class_map"]
-    print(f"Model has {num_classes} classes", flush=True)
+    context_frames = ckpt["context_frames"]
+    print(f"Context frames: {context_frames}", flush=True)
 
-    model = build_model(num_classes)
+    model = UNetFFP(context_frames=context_frames)
     state_dict = ckpt["model_state_dict"]
     state_dict = {k.removeprefix("_orig_mod."): v for k, v in state_dict.items()}
     model.load_state_dict(state_dict)
     model = model.to(device).eval()
     model = torch.compile(model)
 
+    clip_len = context_frames + 1
     print("Building test index …", flush=True)
-    index = ScenarioIndex(DATA_ROOT, split="test", clip_len=1, stride=1)
-    print(f"Evaluating on {len(index)} frames", flush=True)
+    index = ScenarioIndex(DATA_ROOT, split="test", clip_len=clip_len, stride=1)
+    print(f"Evaluating on {len(index)} clips", flush=True)
 
-    eval_ds = EvalDataset(index, class_map)
+    eval_ds = EvalDataset(index, context_frames)
     loader = DataLoader(
         eval_ds,
         batch_size=args.batch_size,
@@ -155,26 +136,24 @@ def main() -> None:
     obs_eval = ObservationEvaluator()
     scenario_eval = ScenarioEvaluator()
     reduce = _REDUCE[args.reduction]
-    conf = torch.zeros(num_classes, num_classes, dtype=torch.long, device=device)
+    total_mse = 0.0
+    n_batches = 0
     frame_scores_gpu: list[torch.Tensor] = []  # deferred to one D2H after the loop
     frame_sids: list[str] = []
     frame_fids: list[int] = []
 
     with torch.no_grad():
         for batch in tqdm(loader, desc="Evaluating", unit="batch"):
-            images = batch["rgb"].to(device, non_blocking=True)
+            context = batch["context"].to(device, non_blocking=True)
+            target = batch["target"].to(device, non_blocking=True)
 
-            logits = model(images)["out"]  # (B, C, H_small, W_small)
+            pred = model(context)
 
-            pred_classes = logits.argmax(dim=1)  # stays on GPU
-            seg_labels = batch["seg_labels"].to(device, non_blocking=True)
-            conf += _confusion_matrix(
-                pred_classes.reshape(-1), seg_labels.reshape(-1), num_classes,
-            )
+            total_mse += F.mse_loss(pred, target)  # GPU scalar, summed on-device
+            n_batches += 1
 
-            # MaxLogit anomaly score: negative max-over-classes logit
-            # (higher = more anomalous).
-            pixel_scores_small = -logits.amax(dim=1)  # (B, H_small, W_small)
+            # Per-pixel MSE as anomaly score (mean over RGB channels)
+            pixel_scores_small = (pred - target).pow(2).mean(dim=1)  # (B, H_small, W_small)
 
             pixel_scores = F.interpolate(
                 pixel_scores_small.unsqueeze(1),
@@ -203,25 +182,23 @@ def main() -> None:
         "scenario": scenario_eval.compute(),
     }
 
-    tp = conf.diag()
-    iou = tp.float() / (conf.sum(1) + conf.sum(0) - tp + 1e-9).float()
-    valid = conf.sum(1) > 0
-    results["segmentation"] = {
-        "miou": iou[valid].mean().item(),
-        "oa": tp.sum().item() / (conf.sum().item() + 1e-9),
+    avg_mse = (total_mse / max(n_batches, 1)).item()  # single D2H at end
+    results["reconstruction"] = {
+        "mse": avg_mse,
+        "psnr": 10 * math.log10(1.0 / max(avg_mse, 1e-10)),
     }
 
     print("\n" + "=" * 60)
-    print("Segmentation (MaxLogit) Baseline Results")
+    print("FFP Baseline Results")
     print("=" * 60)
     pprint.pprint(results, width=80)
 
-    out_path = DATA_ROOT / "baselines" / "msp" / "results.json"
+    out_path = DATA_ROOT / "baselines" / "frame_prediction" / "results.json"
     with open(out_path, "w") as f:
         json.dump(results, f, indent=2)
-    print(f"\nResults saved to {out_path}")
+    print(f"\nResults saved to {out_path}", flush=True)
 
-    out_dir = DATA_ROOT / "baselines" / "msp"
+    out_dir = DATA_ROOT / "baselines" / "frame_prediction"
     sensor_eval.to_dataframe().to_feather(out_dir / "scores_sensor.feather")
     obs_eval.to_dataframe().to_feather(out_dir / "scores_observation.feather")
     scenario_eval.to_dataframe().to_feather(out_dir / "scores_scenario.feather")

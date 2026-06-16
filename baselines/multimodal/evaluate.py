@@ -31,7 +31,7 @@ and only then fused with ``max``.  Each component detector is also evaluated
 individually for comparison.
 
 Both the validation and test seg/point scores are computed here from the same
-``detectors.py`` pipeline (using the msp/pointnet checkpoints), so the two sides
+``detectors.py`` pipeline (using the rgb_segmentation/lidar_segmentation checkpoints), so the two sides
 are guaranteed to be on the same scale — a prerequisite for the normalization to
 be valid.
 
@@ -66,8 +66,8 @@ from baselines.multimodal.detectors import (
 )
 
 DATA_ROOT = Path("./data")
-MSP_CKPT = DATA_ROOT / "baselines" / "msp" / "checkpoints" / "deeplabv3_r50_msp.pt"
-POINTNET_CKPT = DATA_ROOT / "baselines" / "pointnet" / "checkpoints" / "pointnet_seg.pt"
+MSP_CKPT = DATA_ROOT / "baselines" / "rgb_segmentation" / "checkpoints" / "deeplabv3_r50_msp.pt"
+POINTNET_CKPT = DATA_ROOT / "baselines" / "lidar_segmentation" / "checkpoints" / "pointnet_seg.pt"
 OUT_DIR = DATA_ROOT / "baselines" / "multimodal"
 
 DETECTORS = ["seg", "point", "collision", "weather", "fused"]

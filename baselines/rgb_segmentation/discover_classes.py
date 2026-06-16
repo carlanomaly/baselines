@@ -95,7 +95,7 @@ def main() -> None:
     print(f"DATA_ROOT = {DATA_ROOT}", flush=True)
     print(f"DATA_ROOT exists = {DATA_ROOT.exists()}", flush=True)
 
-    out_path = DATA_ROOT / "baselines" / "msp" / "class_map.json"
+    out_path = DATA_ROOT / "baselines" / "rgb_segmentation" / "class_map.json"
 
     print("Step 1/3: Finding segmentation-front directories …", flush=True)
     seg_dirs = _find_seg_dirs(DATA_ROOT)

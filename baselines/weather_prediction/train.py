@@ -1,8 +1,8 @@
 """Train a ResNet-18 to predict weather parameters from front-camera images.
 
 Usage:
-    python baselines/weather_pred/train.py [--epochs 5] [--batch-size 64] [--gpu 0]
-    python baselines/weather_pred/train.py --cache-root ./weather_cache_rgb224
+    python baselines/weather_prediction/train.py [--epochs 5] [--batch-size 64] [--gpu 0]
+    python baselines/weather_prediction/train.py --cache-root ./weather_cache_rgb224
 """
 
 from __future__ import annotations
@@ -28,10 +28,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.weather import WeatherDataset
-from baselines.weather_pred.model import WeatherPredictor
+from baselines.weather_prediction.model import WeatherPredictor
 
 DATA_ROOT = Path("./data")
-CHECKPOINT_DIR = DATA_ROOT / "baselines" / "weather_pred" / "checkpoints"
+CHECKPOINT_DIR = DATA_ROOT / "baselines" / "weather_prediction" / "checkpoints"
 DEFAULT_CACHE = Path("./weather_cache_rgb224")
 
 TARGET_COLS = ["cloudiness", "precipitation", "sun_altitude_angle", "fog_density", "dust_storm"]
@@ -117,7 +117,7 @@ def validate(model: torch.nn.Module, loader: DataLoader, device: torch.device) -
 
 
 def compute_train_stats(index: ScenarioIndex) -> tuple[torch.Tensor, torch.Tensor]:
-    weather_ds = WeatherDataset(index)
+    weather_ds = WeatherDataset(index=index)
     vals = []
     print("Computing target normalisation stats …", flush=True)
     for i in tqdm(range(len(weather_ds)), unit="clip", leave=False):
@@ -137,7 +137,7 @@ def main() -> None:
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=200)
     parser.add_argument("--cache-root", type=str, default=str(DEFAULT_CACHE))
-    parser.add_argument("--log-dir", type=str, default=str(DATA_ROOT / "baselines" / "weather_pred" / "runs"))
+    parser.add_argument("--log-dir", type=str, default=str(DATA_ROOT / "baselines" / "weather_prediction" / "runs"))
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -162,7 +162,7 @@ def main() -> None:
     print(f"Train: {len(train_items)}, Val: {len(val_items)}", flush=True)
     print(f"Using {'cached' if cache_root else 'slow'} image loading", flush=True)
 
-    weather_ds = WeatherDataset(index)
+    weather_ds = WeatherDataset(index=index)
     full_ds = WeatherDatasetPair(index, weather_ds, target_mean, target_std, cache_root)
 
     loader_kwargs = dict(
