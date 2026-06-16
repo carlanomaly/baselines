@@ -26,9 +26,10 @@ from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.rgb import RGBDataset
 from carlanomaly.datasets.segmentation import SegmentationDataset
 
-DATA_ROOT = Path("./data")
-CLASS_MAP_PATH = DATA_ROOT / "baselines" / "rgb_segmentation" / "class_map.json"
-CHECKPOINT_DIR = DATA_ROOT / "baselines" / "rgb_segmentation" / "checkpoints"
+DEFAULT_DATA_ROOT = Path("./data")
+_HERE = Path(__file__).resolve().parent
+CLASS_MAP_PATH = _HERE / "class_map.json"
+CHECKPOINT_DIR = _HERE / "checkpoints"
 
 TARGET_H, TARGET_W = 540, 960
 
@@ -156,7 +157,12 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=500)
-    parser.add_argument("--log-dir", type=str, default=str(DATA_ROOT / "baselines" / "rgb_segmentation" / "runs"))
+    parser.add_argument("--log-dir", type=str, default=str(_HERE / "runs"))
+    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
+                        help="dataset root (contains train/ and test/); created on download")
+    parser.add_argument("--no-download", dest="download", action="store_false",
+                        help="do not auto-download missing dataset parts")
+    parser.set_defaults(download=True)
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -169,7 +175,8 @@ def main() -> None:
     print(f"Class map: {len(class_map)} original IDs → {num_classes} contiguous classes", flush=True)
 
     print("Building ScenarioIndex …", flush=True)
-    index = ScenarioIndex(DATA_ROOT, split="train", clip_len=1, stride=1)
+    index = ScenarioIndex(args.data_root, split="train", clip_len=1, stride=1,
+                          download=args.download, parts=["base"])
 
     train_items, val_items = _split_by_scenario(index, args.val_fraction)
     print(f"Train: {len(train_items)} frames, Val: {len(val_items)} frames", flush=True)

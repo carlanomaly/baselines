@@ -18,7 +18,7 @@ from torchvision.io import read_image, write_jpeg, ImageReadMode
 from torchvision.transforms.functional import resize, center_crop
 from tqdm import tqdm
 
-DATA_ROOT = Path("./data")
+DEFAULT_DATA_ROOT = Path("./data")
 DEFAULT_OUT = Path("./weather_cache_rgb224")
 IMG_SIZE = 224
 JPEG_QUALITY = 85
@@ -48,12 +48,22 @@ def collect_paths(data_root: Path, out_root: Path) -> list[tuple[Path, Path]]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out-root", type=str, default=str(DEFAULT_OUT))
+    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
+                        help="dataset root (contains train/ and test/); created on download")
+    parser.add_argument("--no-download", dest="download", action="store_false",
+                        help="do not auto-download missing dataset parts")
     parser.add_argument("--workers", type=int, default=min(32, os.cpu_count() or 8))
     parser.add_argument("--quality", type=int, default=JPEG_QUALITY)
+    parser.set_defaults(download=True)
     args = parser.parse_args()
 
+    data_root = Path(args.data_root)
+    if args.download:
+        from carlanomaly.download import ensure_parts
+        ensure_parts(data_root, ["base"])
+
     out_root = Path(args.out_root)
-    pairs = collect_paths(DATA_ROOT, out_root)
+    pairs = collect_paths(data_root, out_root)
     print(f"Found {len(pairs)} images → {out_root}", flush=True)
 
     n_written = n_skipped = 0

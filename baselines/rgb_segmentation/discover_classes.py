@@ -8,8 +8,8 @@ Uses multiprocessing to parallelize the I/O-bound PNG reads.
 
 from __future__ import annotations
 
+import argparse
 import json
-import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
@@ -17,7 +17,8 @@ import numpy as np
 from PIL import Image
 from tqdm import tqdm
 
-DATA_ROOT = Path("./data")
+DEFAULT_DATA_ROOT = Path("./data")
+_HERE = Path(__file__).resolve().parent
 
 
 def _find_seg_dirs(root: Path) -> list[Path]:
@@ -91,14 +92,27 @@ def _unique_classes_in_batch(png_paths: list[str]) -> set[int]:
 
 
 def main() -> None:
-    print(f"discover_classes.py starting", flush=True)
-    print(f"DATA_ROOT = {DATA_ROOT}", flush=True)
-    print(f"DATA_ROOT exists = {DATA_ROOT.exists()}", flush=True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
+                        help="dataset root (contains train/ and test/); created on download")
+    parser.add_argument("--no-download", dest="download", action="store_false",
+                        help="do not auto-download missing dataset parts")
+    parser.set_defaults(download=True)
+    args = parser.parse_args()
 
-    out_path = DATA_ROOT / "baselines" / "rgb_segmentation" / "class_map.json"
+    data_root = Path(args.data_root)
+    if args.download:
+        from carlanomaly.download import ensure_parts
+        ensure_parts(data_root, ["base"])
+
+    print("discover_classes.py starting", flush=True)
+    print(f"data_root = {data_root}", flush=True)
+    print(f"data_root exists = {data_root.exists()}", flush=True)
+
+    out_path = _HERE / "class_map.json"
 
     print("Step 1/3: Finding segmentation-front directories …", flush=True)
-    seg_dirs = _find_seg_dirs(DATA_ROOT)
+    seg_dirs = _find_seg_dirs(data_root)
     print(f"Total: {len(seg_dirs)} scenario directories\n", flush=True)
 
     print("Step 2/3: Listing PNG files …")

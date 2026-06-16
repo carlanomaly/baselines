@@ -33,10 +33,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.download import ensure_parts, splits_for
 from baselines.frame_prediction.model import UNetFFP
 
-DATA_ROOT = Path("./data")
-CHECKPOINT_DIR = DATA_ROOT / "baselines" / "frame_prediction" / "checkpoints"
+DEFAULT_DATA_ROOT = Path("./data")
+_HERE = Path(__file__).resolve().parent
+CHECKPOINT_DIR = _HERE / "checkpoints"
 
 TARGET_H, TARGET_W = 540, 960
 
@@ -141,7 +143,12 @@ def main() -> None:
     parser.add_argument("--gdl-weight", type=float, default=1.0)
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=500)
-    parser.add_argument("--log-dir", type=str, default=str(DATA_ROOT / "baselines" / "frame_prediction" / "runs"))
+    parser.add_argument("--log-dir", type=str, default=str(_HERE / "runs"))
+    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
+                        help="dataset root (contains train/ and test/); created on download")
+    parser.add_argument("--no-download", dest="download", action="store_false",
+                        help="do not auto-download missing dataset parts")
+    parser.set_defaults(download=True)
     args = parser.parse_args()
 
     # ── DDP or single-GPU setup ───────────────────────────────────────
@@ -166,9 +173,16 @@ def main() -> None:
         print(f"Context frames: {args.context_frames}, clip_len: {clip_len}", flush=True)
         print(f"World size: {world_size}, batch per GPU: {args.batch_size}", flush=True)
 
+    # Download on rank 0 only, then barrier so other ranks discover a complete
+    # dataset (avoids concurrent writes to the same archive).
+    if args.download and rank == 0:
+        ensure_parts(args.data_root, ["base"], splits_for("train"))
+    if ddp:
+        dist.barrier()
+
     if rank == 0:
         print("Building ScenarioIndex …", flush=True)
-    index = ScenarioIndex(DATA_ROOT, split="train", clip_len=clip_len, stride=1)
+    index = ScenarioIndex(args.data_root, split="train", clip_len=clip_len, stride=1)
 
     train_items, val_items = _split_by_scenario(index, args.val_fraction)
     if rank == 0:

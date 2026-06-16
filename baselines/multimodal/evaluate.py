@@ -65,15 +65,17 @@ from baselines.multimodal.detectors import (
     weather_frame_scores,
 )
 
-DATA_ROOT = Path("./data")
-MSP_CKPT = DATA_ROOT / "baselines" / "rgb_segmentation" / "checkpoints" / "deeplabv3_r50_msp.pt"
-POINTNET_CKPT = DATA_ROOT / "baselines" / "lidar_segmentation" / "checkpoints" / "pointnet_seg.pt"
-OUT_DIR = DATA_ROOT / "baselines" / "multimodal"
+DEFAULT_DATA_ROOT = Path("./data")
+_HERE = Path(__file__).resolve().parent
+MSP_CKPT = _HERE.parent / "rgb_segmentation" / "checkpoints" / "deeplabv3_r50_msp.pt"
+POINTNET_CKPT = _HERE.parent / "lidar_segmentation" / "checkpoints" / "pointnet_seg.pt"
+OUT_DIR = _HERE
 
 DETECTORS = ["seg", "point", "collision", "weather", "fused"]
 
 
-def _build_val_index(val_fraction: float, seed: int, stride: int) -> ScenarioIndex:
+def _build_val_index(data_root: str, val_fraction: float, seed: int, stride: int,
+                     download: bool) -> ScenarioIndex:
     """Reconstruct the model's *actual* held-out validation split.
 
     The seg/point checkpoints were trained with ``_split_by_scenario(index,
@@ -87,7 +89,8 @@ def _build_val_index(val_fraction: float, seed: int, stride: int) -> ScenarioInd
     Scenario membership depends only on the record count and ``seed`` (not on
     ``clip_len``/``stride``), so it matches training regardless of the ``stride``
     we use here to frame-subsample for scoring cost."""
-    index = ScenarioIndex(DATA_ROOT, split="train", clip_len=1, stride=stride)
+    index = ScenarioIndex(data_root, split="train", clip_len=1, stride=stride,
+                          download=download, parts=["base", "lidar"])
     recs = list(index.records)
     n_val = max(1, int(len(recs) * val_fraction))
     val_rec_idxs = sorted(random.Random(seed).sample(range(len(recs)), n_val))
@@ -170,16 +173,30 @@ def main() -> None:
     )
     parser.add_argument("--norm-lo-pct", type=float, default=1.0)
     parser.add_argument("--norm-hi-pct", type=float, default=99.0)
+    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
+                        help="dataset root (contains train/ and test/); created on download")
+    parser.add_argument("--no-download", dest="download", action="store_false",
+                        help="do not auto-download missing dataset parts")
+    parser.set_defaults(download=True)
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
 
+    for ckpt_path in (MSP_CKPT, POINTNET_CKPT):
+        if not ckpt_path.exists():
+            raise SystemExit(
+                f"Checkpoint not found: {ckpt_path}\n"
+                f"The multimodal baseline reuses the RGB- and LiDAR-segmentation "
+                f"checkpoints. Download them with ./download_checkpoints.sh, or "
+                f"train them with their respective train.py scripts."
+            )
     seg_ckpt = torch.load(MSP_CKPT, map_location="cpu", weights_only=False)
     point_ckpt = torch.load(POINTNET_CKPT, map_location="cpu", weights_only=False)
 
     # --- Validation-set normalization bounds for the two learned detectors ---
     print("Building held-out validation split (train, normal-only) for normalization …", flush=True)
-    val_index = _build_val_index(args.val_fraction, args.val_seed, args.val_stride)
+    val_index = _build_val_index(args.data_root, args.val_fraction, args.val_seed,
+                                 args.val_stride, args.download)
     print(f"  val scenarios: {len(val_index.records)} (held out from training), "
           f"frames: {len(val_index)}", flush=True)
 
@@ -199,7 +216,8 @@ def main() -> None:
 
     # --- Test scores: computed with the same pipeline as validation ---
     print("Building test index …", flush=True)
-    test_index = ScenarioIndex(DATA_ROOT, split="test", clip_len=1, stride=1)
+    test_index = ScenarioIndex(args.data_root, split="test", clip_len=1, stride=1,
+                               download=args.download, parts=["base", "lidar"])
     print(f"  test frames: {len(test_index)}", flush=True)
 
     print("Scoring test frames (seg) …", flush=True)

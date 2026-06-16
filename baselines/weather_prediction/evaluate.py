@@ -26,10 +26,10 @@ from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.weather import WeatherDataset
 from baselines.weather_prediction.model import WeatherPredictor
 
-DATA_ROOT = Path("./data")
-CHECKPOINT_DIR = DATA_ROOT / "baselines" / "weather_prediction" / "checkpoints"
+DEFAULT_DATA_ROOT = Path("./data")
+_HERE = Path(__file__).resolve().parent
+CHECKPOINT_DIR = _HERE / "checkpoints"
 CKPT_PATH = CHECKPOINT_DIR / "weather_resnet18.pt"
-DEFAULT_CACHE = Path("./weather_cache_rgb224")
 
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD  = [0.229, 0.224, 0.225]
@@ -42,12 +42,14 @@ class WeatherEvalPair(Dataset):
         weather_ds: WeatherDataset,
         target_idx: list[int],
         img_size: int,
+        data_root: Path,
         cache_root: Path | None = None,
     ) -> None:
         self._index = index
         self._weather = weather_ds
         self._target_idx = target_idx
         self._img_size = img_size
+        self._data_root = data_root
         self._cache_root = cache_root
 
     def __len__(self) -> int:
@@ -60,7 +62,7 @@ class WeatherEvalPair(Dataset):
         target = weather[self._target_idx]
 
         cached_path = (
-            self._cache_root / rec.path.relative_to(DATA_ROOT) / "rgb-front" / f"{frame:06d}.jpg"
+            self._cache_root / rec.path.relative_to(self._data_root) / "rgb-front" / f"{frame:06d}.jpg"
             if self._cache_root is not None else None
         )
         if cached_path is not None and cached_path.exists():
@@ -81,11 +83,24 @@ def main() -> None:
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--num-workers", type=int, default=16)
-    parser.add_argument("--cache-root", type=str, default=str(DEFAULT_CACHE))
+    parser.add_argument("--cache-root", type=str, default=None,
+                        help="optional fast-storage cache of pre-resized 224x224 frames "
+                             "(see cache_images.py); falls back to the slow path if unset")
+    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
+                        help="dataset root (contains train/ and test/); created on download")
+    parser.add_argument("--no-download", dest="download", action="store_false",
+                        help="do not auto-download missing dataset parts")
+    parser.set_defaults(download=True)
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
 
+    if not CKPT_PATH.exists():
+        raise SystemExit(
+            f"Checkpoint not found: {CKPT_PATH}\n"
+            f"The weather baseline has no published checkpoint — train it with "
+            f"train.py first."
+        )
     ckpt = torch.load(CKPT_PATH, map_location="cpu", weights_only=False)
     target_cols: list[str] = ckpt["target_cols"]
     target_idx: list[int]  = ckpt["target_idx"]
@@ -99,17 +114,19 @@ def main() -> None:
     model = torch.compile(model)
     model.eval().to(device)
 
-    cache_root = Path(args.cache_root)
-    if not cache_root.exists():
+    data_root = Path(args.data_root)
+    cache_root = Path(args.cache_root) if args.cache_root else None
+    if cache_root is not None and not cache_root.exists():
         print(f"Warning: cache root {cache_root} not found — using slow path.", flush=True)
         cache_root = None
 
     print("Building ScenarioIndex (test_normal) …", flush=True)
-    index = ScenarioIndex(DATA_ROOT, split="test_normal", clip_len=1, stride=1)
+    index = ScenarioIndex(data_root, split="test_normal", clip_len=1, stride=1,
+                          download=args.download, parts=["base"])
     print(f"Total frames: {len(index)}", flush=True)
 
     weather_ds = WeatherDataset(index=index)
-    eval_ds = WeatherEvalPair(index, weather_ds, target_idx, img_size, cache_root)
+    eval_ds = WeatherEvalPair(index, weather_ds, target_idx, img_size, data_root, cache_root)
 
     loader = DataLoader(
         eval_ds,

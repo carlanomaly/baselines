@@ -5,3 +5,4 @@ carlanomaly @ git+https://github.com/carlanomaly/devkit
 # Baseline-specific dependencies
 torchvision
 tqdm
+tensorboard  # SummaryWriter logging in the train scripts

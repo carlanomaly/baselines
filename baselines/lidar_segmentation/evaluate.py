@@ -35,8 +35,9 @@ from carlanomaly.evaluator import (
 )
 from baselines.lidar_segmentation.model import PointNetSeg
 
-DATA_ROOT = Path("./data")
-CHECKPOINT_DIR = DATA_ROOT / "baselines" / "lidar_segmentation" / "checkpoints"
+DEFAULT_DATA_ROOT = Path("./data")
+_HERE = Path(__file__).resolve().parent
+CHECKPOINT_DIR = _HERE / "checkpoints"
 
 
 class EvalDataset(Dataset):
@@ -113,12 +114,24 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "pointnet_seg.pt"))
     parser.add_argument("--reduction", type=str, default="max", choices=["max", "mean", "min"])
+    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
+                        help="dataset root (contains train/ and test/); created on download")
+    parser.add_argument("--no-download", dest="download", action="store_false",
+                        help="do not auto-download missing dataset parts")
+    parser.set_defaults(download=True)
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
 
-    print(f"Loading checkpoint from {args.checkpoint}", flush=True)
-    ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
+    ckpt_path = Path(args.checkpoint)
+    if not ckpt_path.exists():
+        raise SystemExit(
+            f"Checkpoint not found: {ckpt_path}\n"
+            f"Download the pretrained baselines with ./download_checkpoints.sh, "
+            f"or train one with train.py and pass --checkpoint."
+        )
+    print(f"Loading checkpoint from {ckpt_path}", flush=True)
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     num_classes = ckpt["num_classes"]
     class_map = ckpt["class_map"]
     print(f"Model has {num_classes} classes", flush=True)
@@ -131,7 +144,8 @@ def main() -> None:
     model = torch.compile(model)
 
     print("Building test index …", flush=True)
-    index = ScenarioIndex(DATA_ROOT, split="test", clip_len=1, stride=1)
+    index = ScenarioIndex(args.data_root, split="test", clip_len=1, stride=1,
+                          download=args.download, parts=["base", "lidar"])
     print(f"Evaluating on {len(index)} frames", flush=True)
 
     eval_ds = EvalDataset(index, class_map)
@@ -213,12 +227,12 @@ def main() -> None:
     print("=" * 60)
     pprint.pprint(results, width=80)
 
-    out_path = DATA_ROOT / "baselines" / "lidar_segmentation" / "results.json"
+    out_path = _HERE / "results.json"
     with open(out_path, "w") as f:
         json.dump(results, f, indent=2)
     print(f"\nResults saved to {out_path}", flush=True)
 
-    out_dir = DATA_ROOT / "baselines" / "lidar_segmentation"
+    out_dir = _HERE
     sensor_eval.to_dataframe().to_feather(out_dir / "scores_sensor.feather")
     obs_eval.to_dataframe().to_feather(out_dir / "scores_observation.feather")
     scenario_eval.to_dataframe().to_feather(out_dir / "scores_scenario.feather")

@@ -35,8 +35,9 @@ from carlanomaly.evaluator import (
 )
 from baselines.frame_prediction.model import UNetFFP
 
-DATA_ROOT = Path("./data")
-CHECKPOINT_DIR = DATA_ROOT / "baselines" / "frame_prediction" / "checkpoints"
+DEFAULT_DATA_ROOT = Path("./data")
+_HERE = Path(__file__).resolve().parent
+CHECKPOINT_DIR = _HERE / "checkpoints"
 
 TARGET_H, TARGET_W = 540, 960
 ORIG_H, ORIG_W = 1080, 1920
@@ -98,12 +99,24 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "unet_ffp.pt"))
     parser.add_argument("--reduction", type=str, default="max", choices=["max", "mean", "min"])
+    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
+                        help="dataset root (contains train/ and test/); created on download")
+    parser.add_argument("--no-download", dest="download", action="store_false",
+                        help="do not auto-download missing dataset parts")
+    parser.set_defaults(download=True)
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
 
-    print(f"Loading checkpoint from {args.checkpoint}", flush=True)
-    ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
+    ckpt_path = Path(args.checkpoint)
+    if not ckpt_path.exists():
+        raise SystemExit(
+            f"Checkpoint not found: {ckpt_path}\n"
+            f"Download the pretrained baselines with ./download_checkpoints.sh, "
+            f"or train one with train.py and pass --checkpoint."
+        )
+    print(f"Loading checkpoint from {ckpt_path}", flush=True)
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     context_frames = ckpt["context_frames"]
     print(f"Context frames: {context_frames}", flush=True)
 
@@ -116,7 +129,8 @@ def main() -> None:
 
     clip_len = context_frames + 1
     print("Building test index …", flush=True)
-    index = ScenarioIndex(DATA_ROOT, split="test", clip_len=clip_len, stride=1)
+    index = ScenarioIndex(args.data_root, split="test", clip_len=clip_len, stride=1,
+                          download=args.download, parts=["base"])
     print(f"Evaluating on {len(index)} clips", flush=True)
 
     eval_ds = EvalDataset(index, context_frames)
@@ -193,12 +207,12 @@ def main() -> None:
     print("=" * 60)
     pprint.pprint(results, width=80)
 
-    out_path = DATA_ROOT / "baselines" / "frame_prediction" / "results.json"
+    out_path = _HERE / "results.json"
     with open(out_path, "w") as f:
         json.dump(results, f, indent=2)
     print(f"\nResults saved to {out_path}", flush=True)
 
-    out_dir = DATA_ROOT / "baselines" / "frame_prediction"
+    out_dir = _HERE
     sensor_eval.to_dataframe().to_feather(out_dir / "scores_sensor.feather")
     obs_eval.to_dataframe().to_feather(out_dir / "scores_observation.feather")
     scenario_eval.to_dataframe().to_feather(out_dir / "scores_scenario.feather")
