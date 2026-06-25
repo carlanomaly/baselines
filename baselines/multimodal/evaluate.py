@@ -2,13 +2,13 @@
 
 Four per-frame detectors, each producing a score in ``[0, 1]``:
 
-- **seg**     — DeepLabV3 MSP (``1 - max softmax``), max over the frame's pixels.
-- **point**   — PointNet MSP, max over the frame's points.
+- **seg**     — DeepLabV3 MaxLogit (``-max logit``), max over the frame's pixels.
+- **point**   — PointNet MaxLogit, max over the frame's points.
 - **collision** — ``1.0`` if any collision that frame, else ``0.0``.
 - **weather** — ``1.0`` if the GT weather changed more than ``--weather-threshold``
   vs the previous frame, else ``0.0``.
 
-The two learned MSP detectors are uncalibrated and live on very different
+The two learned MaxLogit detectors are uncalibrated and live on very different
 scales, so before fusion each is min-max normalized into ``[0, 1]`` using
 percentile bounds (``p1``/``p99``) measured on the **held-out validation split
 the models were trained against** (the same ``--val-fraction``/seed used by
@@ -67,7 +67,7 @@ from baselines.multimodal.detectors import (
 
 DEFAULT_DATA_ROOT = Path("./data")
 _HERE = Path(__file__).resolve().parent
-MSP_CKPT = _HERE.parent / "rgb_segmentation" / "checkpoints" / "deeplabv3_r50_msp.pt"
+SEG_CKPT = _HERE.parent / "rgb_segmentation" / "checkpoints" / "deeplabv3_r50_msp.pt"
 POINTNET_CKPT = _HERE.parent / "lidar_segmentation" / "checkpoints" / "pointnet_seg.pt"
 OUT_DIR = _HERE
 
@@ -182,7 +182,7 @@ def main() -> None:
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
 
-    for ckpt_path in (MSP_CKPT, POINTNET_CKPT):
+    for ckpt_path in (SEG_CKPT, POINTNET_CKPT):
         if not ckpt_path.exists():
             raise SystemExit(
                 f"Checkpoint not found: {ckpt_path}\n"
@@ -190,7 +190,7 @@ def main() -> None:
                 f"checkpoints. Download them with ./download_checkpoints.sh, or "
                 f"train them with their respective train.py scripts."
             )
-    seg_ckpt = torch.load(MSP_CKPT, map_location="cpu", weights_only=False)
+    seg_ckpt = torch.load(SEG_CKPT, map_location="cpu", weights_only=False)
     point_ckpt = torch.load(POINTNET_CKPT, map_location="cpu", weights_only=False)
 
     # --- Validation-set normalization bounds for the two learned detectors ---
