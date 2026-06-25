@@ -3,8 +3,8 @@
 Each public function returns a ``dict[(scenario_id, frame_id) -> float]`` of
 per-frame anomaly scores:
 
-- :func:`run_seg_frame_scores` / :func:`run_point_frame_scores` — learned MSP
-  detectors (``1 - max(softmax)``, reduced by ``max`` over the frame).  Used to
+- :func:`run_seg_frame_scores` / :func:`run_point_frame_scores` — learned MaxLogit
+  detectors (``-max_c logits``, reduced by ``max`` over the frame).  Used to
   score an arbitrary index (e.g. the validation subset for normalization).
 - :func:`collision_frame_scores` — ``1.0`` if any collision that frame.
 - :func:`weather_frame_scores` — ``1.0`` if the GT weather vector changed more
@@ -36,7 +36,7 @@ TARGET_H, TARGET_W = 540, 960
 
 
 # ---------------------------------------------------------------------------
-# Learned MSP detectors (segmentation + point cloud)
+# Learned MaxLogit detectors (segmentation + point cloud)
 # ---------------------------------------------------------------------------
 
 
@@ -90,7 +90,7 @@ def run_seg_frame_scores(
     num_workers: int = 8,
     desc: str = "seg",
 ) -> Dict[FrameKey, float]:
-    """MSP frame scores (max over pixels) for every frame in ``index``.
+    """MaxLogit frame scores (max over pixels) for every frame in ``index``.
 
     ``max`` over bilinearly-upsampled pixel scores equals ``max`` at the model's
     native resolution, so we reduce at low resolution (identical result, cheaper).
@@ -109,8 +109,10 @@ def run_seg_frame_scores(
     for batch in tqdm(loader, desc=desc, unit="batch"):
         images = batch["rgb"].to(device, non_blocking=True)
         logits = model(images)["out"]  # (B, C, h, w)
-        msp = F.softmax(logits, dim=1).max(dim=1).values  # (B, h, w)
-        frame = (1.0 - msp).amax(dim=(-1, -2)).cpu().tolist()  # (B,)
+        # MaxLogit anomaly score: negative max-over-classes logit (higher = more
+        # anomalous), matching the standalone rgb_segmentation baseline.
+        pixel_scores = -logits.amax(dim=1)  # (B, h, w)
+        frame = pixel_scores.amax(dim=(-1, -2)).cpu().tolist()  # (B,)
         for sid, fid, s in zip(batch["scenario_id"], batch["frame_id"], frame):
             scores[(sid, int(fid))] = float(s)
     return scores
@@ -166,7 +168,7 @@ def run_point_frame_scores(
     num_workers: int = 8,
     desc: str = "point",
 ) -> Dict[FrameKey, float]:
-    """MSP frame scores (max over real points) for every frame in ``index``."""
+    """MaxLogit frame scores (max over real points) for every frame in ``index``."""
     model = PointNetSeg(ckpt["num_classes"], input_dim=3)
     _load_state(model, ckpt)
     model = model.to(device).eval()
@@ -182,8 +184,8 @@ def run_point_frame_scores(
         pts = batch["pts"].to(device, non_blocking=True)
         mask = batch["mask"].to(device, non_blocking=True)
         logits = model(pts, pad_mask=mask)  # (B, N, C)
-        msp = F.softmax(logits, dim=2).max(dim=2).values  # (B, N)
-        point_scores = 1.0 - msp
+        # MaxLogit anomaly score, matching the standalone lidar_segmentation baseline.
+        point_scores = -logits.amax(dim=2)  # (B, N)
         point_scores = point_scores.masked_fill(~mask, float("-inf"))
         frame = point_scores.amax(dim=1).cpu().tolist()  # (B,)
         for sid, fid, s in zip(batch["scenario_id"], batch["frame_id"], frame):
