@@ -56,7 +56,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
-from carlanomaly.evaluator import ObservationEvaluator, ScenarioEvaluator
+from carlanomaly.evaluator import TimestepEvaluator, ScenarioEvaluator
 from baselines.multimodal.detectors import (
     FrameKey,
     run_seg_frame_scores,
@@ -140,7 +140,7 @@ def _eval_detector(
     """Observation metrics from per-frame scores + scenario metrics from the
     pre-aggregated per-scenario scores."""
     scores = [frame_scores[(s, f)] for s, f in zip(sids, fids)]
-    obs = ObservationEvaluator()
+    obs = TimestepEvaluator()
     obs.update(scores, sids, fids)
     scen = ScenarioEvaluator()
     for sid, score in scenario_scores.items():

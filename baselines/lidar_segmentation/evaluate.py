@@ -27,10 +27,11 @@ from tqdm import tqdm
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
+from carlanomaly.datasets import WithIdentifiers
 from carlanomaly.evaluator import (
     PointEvaluator,
     SensorEvaluator,
-    ObservationEvaluator,
+    TimestepEvaluator,
     ScenarioEvaluator,
 )
 from baselines.lidar_segmentation.model import PointNetSeg
@@ -51,40 +52,39 @@ class EvalDataset(Dataset):
             lut[int(orig)] = contiguous
         self._class_lut = lut
 
+    @property
+    def index(self) -> ScenarioIndex:
+        return self._index
+
     def __len__(self) -> int:
         return len(self._index)
 
     def __getitem__(self, idx: int) -> dict:
         rec, _ = self._index[idx]
-        frame_id = self._index.frames_for(idx)[0]
+        frame_id = self._index.timesteps_for(idx)[0]
 
         pc_path = rec.path / "pointclouds" / f"{frame_id:06d}.feather"
         df = pd.read_feather(pc_path, columns=["x", "y", "z", "object_tag"])
         pts = torch.from_numpy(df[["x", "y", "z"]].values.astype(np.float32))  # (N, 3)
         seg_labels = torch.from_numpy(self._class_lut[df["object_tag"].values.astype(np.int64)])
 
-        return {
-            "pts": pts,
-            "seg_labels": seg_labels,
-            "scenario_id": str(rec.path),
-            "frame_id": frame_id,
-            "n_points": len(pts),
-        }
+        return {"pts": pts, "seg_labels": seg_labels, "n_points": len(pts)}
 
 
 def eval_collate(batch: list[dict]) -> dict:
     """Pad variable-length point clouds to the max length in the batch."""
-    max_n = max(b["n_points"] for b in batch)
+    data = [b["data"] for b in batch]
+    max_n = max(d["n_points"] for d in data)
     B = len(batch)
 
     pts_padded = torch.zeros(B, max_n, 3)
     seg_labels_padded = torch.zeros(B, max_n, dtype=torch.long)
     mask = torch.zeros(B, max_n, dtype=torch.bool)
 
-    for i, b in enumerate(batch):
-        n = b["n_points"]
-        pts_padded[i, :n] = b["pts"]
-        seg_labels_padded[i, :n] = b["seg_labels"]
+    for i, d in enumerate(data):
+        n = d["n_points"]
+        pts_padded[i, :n] = d["pts"]
+        seg_labels_padded[i, :n] = d["seg_labels"]
         mask[i, :n] = True
 
     return {
@@ -92,8 +92,8 @@ def eval_collate(batch: list[dict]) -> dict:
         "seg_labels": seg_labels_padded,
         "mask": mask,
         "scenario_id": [b["scenario_id"] for b in batch],
-        "frame_id": [b["frame_id"] for b in batch],
-        "n_points": [b["n_points"] for b in batch],
+        "timestep_id": [int(b["timesteps"][0]) for b in batch],
+        "n_points": [d["n_points"] for d in data],
     }
 
 
@@ -148,7 +148,7 @@ def main() -> None:
                           download=args.download, parts=["base", "lidar"])
     print(f"Evaluating on {len(index)} frames", flush=True)
 
-    eval_ds = EvalDataset(index, class_map)
+    eval_ds = WithIdentifiers(EvalDataset(index, class_map))
     loader = DataLoader(
         eval_ds,
         batch_size=args.batch_size,
@@ -162,7 +162,7 @@ def main() -> None:
 
     point_eval = PointEvaluator()
     sensor_eval = SensorEvaluator(sensor="lidar")
-    obs_eval = ObservationEvaluator()
+    obs_eval = TimestepEvaluator()
     scenario_eval = ScenarioEvaluator()
     conf = torch.zeros(num_classes, num_classes, dtype=torch.long, device=device)
     frame_scores_gpu: list[torch.Tensor] = []  # deferred to one D2H after the loop
@@ -193,12 +193,12 @@ def main() -> None:
             point_scores_list = [all_scores[i, :n] for i, n in enumerate(n_points_list)]
 
             point_eval.update(
-                point_scores_list, batch["scenario_id"], batch["frame_id"],
+                point_scores_list, batch["scenario_id"], batch["timestep_id"],
             )
 
             frame_scores_gpu.append(torch.stack([s.max() for s in point_scores_list]))  # stays on GPU
             frame_sids.extend(batch["scenario_id"])
-            frame_fids.extend(batch["frame_id"])
+            frame_fids.extend(batch["timestep_id"])
 
     frame_scores = torch.cat(frame_scores_gpu).cpu().tolist()  # one D2H for all batches
     sensor_eval.update(frame_scores, frame_sids, frame_fids)

@@ -27,10 +27,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
 from carlanomaly.evaluator import (
     PixelEvaluator,
     SensorEvaluator,
-    ObservationEvaluator,
+    TimestepEvaluator,
     ScenarioEvaluator,
 )
 from baselines.frame_prediction.model import UNetFFP
@@ -52,11 +53,14 @@ class EvalDataset(Dataset):
         self._T = context_frames
         self._rgb = RGBDataset(index=index, direction="front")
 
+    @property
+    def index(self) -> ScenarioIndex:
+        return self._index
+
     def __len__(self) -> int:
         return len(self._index)
 
     def __getitem__(self, idx: int) -> dict:
-        rec, _ = self._index[idx]
         clip = self._rgb[idx]  # (T+1, 3, H, W)
 
         clip_small = F.interpolate(
@@ -65,24 +69,7 @@ class EvalDataset(Dataset):
         context = clip_small[: self._T].reshape(-1, TARGET_H, TARGET_W)  # (3T, H, W)
         target = clip_small[self._T]  # (3, H, W)
 
-        # The scored frame is the predicted (last) frame of the clip.
-        frame_id = self._index.frames_for(idx)[self._T]
-
-        return {
-            "context": context,
-            "target": target,
-            "scenario_id": str(rec.path),
-            "frame_id": frame_id,
-        }
-
-
-def eval_collate(batch: list[dict]) -> dict:
-    return {
-        "context": torch.stack([b["context"] for b in batch]),
-        "target": torch.stack([b["target"] for b in batch]),
-        "scenario_id": [b["scenario_id"] for b in batch],
-        "frame_id": [b["frame_id"] for b in batch],
-    }
+        return {"context": context, "target": target}
 
 
 _REDUCE = {
@@ -133,21 +120,21 @@ def main() -> None:
                           download=args.download, parts=["base"])
     print(f"Evaluating on {len(index)} clips", flush=True)
 
-    eval_ds = EvalDataset(index, context_frames)
+    eval_ds = WithIdentifiers(EvalDataset(index, context_frames))
     loader = DataLoader(
         eval_ds,
         batch_size=args.batch_size,
         shuffle=False,
         num_workers=args.num_workers,
         pin_memory=True,
-        collate_fn=eval_collate,
+        collate_fn=carlanomaly_collate_fn,
         prefetch_factor=6,
         persistent_workers=True,
     )
 
     pixel_eval = PixelEvaluator(sensor="front")
     sensor_eval = SensorEvaluator(sensor="front")
-    obs_eval = ObservationEvaluator()
+    obs_eval = TimestepEvaluator()
     scenario_eval = ScenarioEvaluator()
     reduce = _REDUCE[args.reduction]
     total_mse = 0.0
@@ -158,8 +145,11 @@ def main() -> None:
 
     with torch.no_grad():
         for batch in tqdm(loader, desc="Evaluating", unit="batch"):
-            context = batch["context"].to(device, non_blocking=True)
-            target = batch["target"].to(device, non_blocking=True)
+            context = batch["data"]["context"].to(device, non_blocking=True)
+            target = batch["data"]["target"].to(device, non_blocking=True)
+            scenario_ids = batch["scenario_id"]
+            # The scored frame is the predicted (last) frame of the clip.
+            timestep_ids = batch["timesteps"][:, context_frames].tolist()
 
             pred = model(context)
 
@@ -176,11 +166,11 @@ def main() -> None:
                 align_corners=False,
             ).squeeze(1)
 
-            pixel_eval.update(pixel_scores, batch["scenario_id"], batch["frame_id"])
+            pixel_eval.update(pixel_scores, scenario_ids, timestep_ids)
 
             frame_scores_gpu.append(reduce(pixel_scores))  # stays on GPU
-            frame_sids.extend(batch["scenario_id"])
-            frame_fids.extend(batch["frame_id"])
+            frame_sids.extend(scenario_ids)
+            frame_fids.extend(timestep_ids)
 
     frame_scores = torch.cat(frame_scores_gpu).cpu().tolist()  # one D2H for all batches
     sensor_eval.update(frame_scores, frame_sids, frame_fids)

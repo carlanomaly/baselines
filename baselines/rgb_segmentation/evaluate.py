@@ -29,10 +29,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.rgb import RGBDataset
 from carlanomaly.datasets.segmentation import SegmentationDataset
+from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
 from carlanomaly.evaluator import (
     PixelEvaluator,
     SensorEvaluator,
-    ObservationEvaluator,
+    TimestepEvaluator,
     ScenarioEvaluator,
 )
 
@@ -57,12 +58,14 @@ class EvalDataset(Dataset):
             lut[int(orig)] = contiguous
         self._class_lut = lut
 
+    @property
+    def index(self) -> ScenarioIndex:
+        return self._index
+
     def __len__(self) -> int:
         return len(self._index)
 
     def __getitem__(self, idx: int) -> dict:
-        rec, _ = self._index[idx]
-        frame_id = self._index.frames_for(idx)[0]
         rgb = self._rgb[idx].squeeze(0)
         rgb = F.interpolate(
             rgb.unsqueeze(0), size=(TARGET_H, TARGET_W),
@@ -76,21 +79,7 @@ class EvalDataset(Dataset):
         ).squeeze(0).squeeze(0).long()
         seg_labels = self._class_lut[seg]
 
-        return {
-            "rgb": rgb,
-            "seg_labels": seg_labels,
-            "scenario_id": str(rec.path),
-            "frame_id": frame_id,
-        }
-
-
-def eval_collate(batch: list[dict]) -> dict:
-    return {
-        "rgb": torch.stack([b["rgb"] for b in batch]),
-        "seg_labels": torch.stack([b["seg_labels"] for b in batch]),
-        "scenario_id": [b["scenario_id"] for b in batch],
-        "frame_id": [b["frame_id"] for b in batch],
-    }
+        return {"rgb": rgb, "seg_labels": seg_labels}
 
 
 _REDUCE = {
@@ -154,21 +143,21 @@ def main() -> None:
                           download=args.download, parts=["base"])
     print(f"Evaluating on {len(index)} frames", flush=True)
 
-    eval_ds = EvalDataset(index, class_map)
+    eval_ds = WithIdentifiers(EvalDataset(index, class_map))
     loader = DataLoader(
         eval_ds,
         batch_size=args.batch_size,
         shuffle=False,
         num_workers=args.num_workers,
         pin_memory=True,
-        collate_fn=eval_collate,
+        collate_fn=carlanomaly_collate_fn,
         prefetch_factor=6,
         persistent_workers=True,
     )
 
     pixel_eval = PixelEvaluator(sensor="front")
     sensor_eval = SensorEvaluator(sensor="front")
-    obs_eval = ObservationEvaluator()
+    obs_eval = TimestepEvaluator()
     scenario_eval = ScenarioEvaluator()
     reduce = _REDUCE[args.reduction]
     conf = torch.zeros(num_classes, num_classes, dtype=torch.long, device=device)
@@ -178,12 +167,14 @@ def main() -> None:
 
     with torch.no_grad():
         for batch in tqdm(loader, desc="Evaluating", unit="batch"):
-            images = batch["rgb"].to(device, non_blocking=True)
+            images = batch["data"]["rgb"].to(device, non_blocking=True)
+            scenario_ids = batch["scenario_id"]
+            timestep_ids = batch["timesteps"][:, 0].tolist()
 
             logits = model(images)["out"]  # (B, C, H_small, W_small)
 
             pred_classes = logits.argmax(dim=1)  # stays on GPU
-            seg_labels = batch["seg_labels"].to(device, non_blocking=True)
+            seg_labels = batch["data"]["seg_labels"].to(device, non_blocking=True)
             conf += _confusion_matrix(
                 pred_classes.reshape(-1), seg_labels.reshape(-1), num_classes,
             )
@@ -199,11 +190,11 @@ def main() -> None:
                 align_corners=False,
             ).squeeze(1)
 
-            pixel_eval.update(pixel_scores, batch["scenario_id"], batch["frame_id"])
+            pixel_eval.update(pixel_scores, scenario_ids, timestep_ids)
 
             frame_scores_gpu.append(reduce(pixel_scores))  # stays on GPU
-            frame_sids.extend(batch["scenario_id"])
-            frame_fids.extend(batch["frame_id"])
+            frame_sids.extend(scenario_ids)
+            frame_fids.extend(timestep_ids)
 
     frame_scores = torch.cat(frame_scores_gpu).cpu().tolist()  # one D2H for all batches
     sensor_eval.update(frame_scores, frame_sids, frame_fids)

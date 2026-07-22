@@ -70,7 +70,7 @@ class WeatherDatasetPair(Dataset):
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
         rec, _ = self._index[idx]
-        frame = self._index.frames_for(idx)[0]
+        frame = self._index.timesteps_for(idx)[0]
 
         weather = self._weather[idx].squeeze(0)
         target = weather[TARGET_IDX]

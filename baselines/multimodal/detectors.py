@@ -29,6 +29,7 @@ from tqdm import tqdm
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
 from baselines.lidar_segmentation.model import PointNetSeg
 
 FrameKey = Tuple[str, int]
@@ -59,26 +60,20 @@ class _SegScoreDataset(Dataset):
         self._index = index
         self._rgb = RGBDataset(index=index, direction="front")
 
+    @property
+    def index(self) -> ScenarioIndex:
+        return self._index
+
     def __len__(self) -> int:
         return len(self._index)
 
     def __getitem__(self, idx: int) -> dict:
-        rec, _ = self._index[idx]
-        frame_id = self._index.frames_for(idx)[0]
         rgb = self._rgb[idx].squeeze(0)
         rgb = F.interpolate(
             rgb.unsqueeze(0), size=(TARGET_H, TARGET_W),
             mode="bilinear", align_corners=False,
         ).squeeze(0)
-        return {"rgb": rgb, "scenario_id": str(rec.path), "frame_id": frame_id}
-
-
-def _seg_collate(batch: List[dict]) -> dict:
-    return {
-        "rgb": torch.stack([b["rgb"] for b in batch]),
-        "scenario_id": [b["scenario_id"] for b in batch],
-        "frame_id": [b["frame_id"] for b in batch],
-    }
+        return {"rgb": rgb}
 
 
 @torch.no_grad()
@@ -99,21 +94,22 @@ def run_seg_frame_scores(
     _load_state(model, ckpt)
     model = model.to(device).eval()
 
-    ds = _SegScoreDataset(index)
+    ds = WithIdentifiers(_SegScoreDataset(index))
     loader = DataLoader(
         ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
-        pin_memory=True, collate_fn=_seg_collate, persistent_workers=num_workers > 0,
+        pin_memory=True, collate_fn=carlanomaly_collate_fn, persistent_workers=num_workers > 0,
     )
 
     scores: Dict[FrameKey, float] = {}
     for batch in tqdm(loader, desc=desc, unit="batch"):
-        images = batch["rgb"].to(device, non_blocking=True)
+        images = batch["data"]["rgb"].to(device, non_blocking=True)
         logits = model(images)["out"]  # (B, C, h, w)
         # MaxLogit anomaly score: negative max-over-classes logit (higher = more
         # anomalous), matching the standalone rgb_segmentation baseline.
         pixel_scores = -logits.amax(dim=1)  # (B, h, w)
         frame = pixel_scores.amax(dim=(-1, -2)).cpu().tolist()  # (B,)
-        for sid, fid, s in zip(batch["scenario_id"], batch["frame_id"], frame):
+        timestep_ids = batch["timesteps"][:, 0].tolist()
+        for sid, fid, s in zip(batch["scenario_id"], timestep_ids, frame):
             scores[(sid, int(fid))] = float(s)
     return scores
 
@@ -124,38 +120,38 @@ class _PointScoreDataset(Dataset):
     def __init__(self, index: ScenarioIndex) -> None:
         self._index = index
 
+    @property
+    def index(self) -> ScenarioIndex:
+        return self._index
+
     def __len__(self) -> int:
         return len(self._index)
 
     def __getitem__(self, idx: int) -> dict:
         rec, _ = self._index[idx]
-        frame_id = self._index.frames_for(idx)[0]
+        frame_id = self._index.timesteps_for(idx)[0]
         pc_path = rec.path / "pointclouds" / f"{frame_id:06d}.feather"
         df = pd.read_feather(pc_path, columns=["x", "y", "z"])
         pts = torch.from_numpy(df[["x", "y", "z"]].values.astype(np.float32))
-        return {
-            "pts": pts,
-            "scenario_id": str(rec.path),
-            "frame_id": frame_id,
-            "n_points": len(pts),
-        }
+        return {"pts": pts, "n_points": len(pts)}
 
 
 def _point_collate(batch: List[dict]) -> dict:
-    max_n = max(b["n_points"] for b in batch)
+    data = [b["data"] for b in batch]
+    max_n = max(d["n_points"] for d in data)
     B = len(batch)
     pts_padded = torch.zeros(B, max_n, 3)
     mask = torch.zeros(B, max_n, dtype=torch.bool)
-    for i, b in enumerate(batch):
-        n = b["n_points"]
-        pts_padded[i, :n] = b["pts"]
+    for i, d in enumerate(data):
+        n = d["n_points"]
+        pts_padded[i, :n] = d["pts"]
         mask[i, :n] = True
     return {
         "pts": pts_padded,
         "mask": mask,
         "scenario_id": [b["scenario_id"] for b in batch],
-        "frame_id": [b["frame_id"] for b in batch],
-        "n_points": [b["n_points"] for b in batch],
+        "timestep_id": [int(b["timesteps"][0]) for b in batch],
+        "n_points": [d["n_points"] for d in data],
     }
 
 
@@ -173,7 +169,7 @@ def run_point_frame_scores(
     _load_state(model, ckpt)
     model = model.to(device).eval()
 
-    ds = _PointScoreDataset(index)
+    ds = WithIdentifiers(_PointScoreDataset(index))
     loader = DataLoader(
         ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
         pin_memory=True, collate_fn=_point_collate, persistent_workers=num_workers > 0,
@@ -188,7 +184,7 @@ def run_point_frame_scores(
         point_scores = -logits.amax(dim=2)  # (B, N)
         point_scores = point_scores.masked_fill(~mask, float("-inf"))
         frame = point_scores.amax(dim=1).cpu().tolist()  # (B,)
-        for sid, fid, s in zip(batch["scenario_id"], batch["frame_id"], frame):
+        for sid, fid, s in zip(batch["scenario_id"], batch["timestep_id"], frame):
             scores[(sid, int(fid))] = float(s)
     return scores
 
@@ -209,7 +205,7 @@ def collision_frame_scores(index: ScenarioIndex) -> Dict[FrameKey, float]:
             df = pd.read_feather(coll_path)
             if "frame" in df.columns and len(df) > 0:
                 coll_frames = set(int(f) for f in df["frame"].values)
-        for fid in range(rec.n_frames):
+        for fid in range(rec.n_timesteps):
             scores[(sid, fid)] = 1.0 if fid in coll_frames else 0.0
     return scores
 
@@ -228,7 +224,7 @@ def weather_frame_scores(index: ScenarioIndex, threshold: float = 0.5) -> Dict[F
         delta = np.zeros(w.shape[0], dtype=np.float32)
         if w.shape[0] > 1:
             delta[1:] = np.abs(np.diff(w, axis=0)).max(axis=1)
-        for fid in range(rec.n_frames):
+        for fid in range(rec.n_timesteps):
             d = delta[fid] if fid < len(delta) else 0.0
             scores[(sid, fid)] = 1.0 if d > threshold else 0.0
     return scores
