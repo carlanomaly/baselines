@@ -12,7 +12,6 @@ import argparse
 import json
 import math
 import random
-import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -22,8 +21,6 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset, Subset
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.pointcloud import PointCloudDataset
@@ -243,14 +240,14 @@ def main() -> None:
     num_classes = max(class_map.values()) + 1
     print(f"Class map: {len(class_map)} original IDs → {num_classes} contiguous classes", flush=True)
 
-    print("Building ScenarioIndex …", flush=True)
-    index = ScenarioIndex(args.data_root, split="train", clip_len=1, stride=1,
-                          download=args.download, parts=["base", "lidar"])
+    print("Building dataset index …", flush=True)
+    pc_ds = PointCloudDataset(root=args.data_root, split="train", clip_len=1, stride=1,
+                              download=args.download)
+    index = pc_ds.index
 
     train_items, val_items = _split_by_scenario(index, args.val_fraction)
     print(f"Train: {len(train_items)} frames, Val: {len(val_items)} frames", flush=True)
 
-    pc_ds = PointCloudDataset(index=index)
     full_ds = PointCloudTrainDataset(pc_ds, class_map, num_points=args.num_points, train=True)
     val_ds = PointCloudValDataset(pc_ds, class_map)
 

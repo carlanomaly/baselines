@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import json
 import random
-import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -23,8 +22,6 @@ from torch.utils.tensorboard import SummaryWriter
 from torchvision.io import read_image, ImageReadMode
 from torchvision.transforms.functional import resize, center_crop, normalize
 from tqdm import tqdm
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.weather import WeatherDataset
@@ -118,8 +115,7 @@ def validate(model: torch.nn.Module, loader: DataLoader, device: torch.device) -
     return total_loss / max(n, 1)
 
 
-def compute_train_stats(index: ScenarioIndex) -> tuple[torch.Tensor, torch.Tensor]:
-    weather_ds = WeatherDataset(index=index)
+def compute_train_stats(weather_ds: WeatherDataset) -> tuple[torch.Tensor, torch.Tensor]:
     vals = []
     print("Computing target normalisation stats …", flush=True)
     for i in tqdm(range(len(weather_ds)), unit="clip", leave=False):
@@ -138,6 +134,9 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=16)
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=200)
+    parser.add_argument("--stride", type=int, default=1,
+                        help="frame stride within each scenario; must match the stride "
+                             "used to build --cache-root if a cache is used")
     parser.add_argument("--cache-root", type=str, default=None,
                         help="optional fast-storage cache of pre-resized 224x224 frames "
                              "(see cache_images.py); falls back to the slow path if unset")
@@ -160,12 +159,13 @@ def main() -> None:
               f"Run cache_images.py first for best performance.", flush=True)
         cache_root = None
 
-    print("Building ScenarioIndex …", flush=True)
-    index = ScenarioIndex(data_root, split="train", clip_len=1, stride=1,
-                          download=args.download, parts=["base"])
+    print("Building dataset index …", flush=True)
+    weather_ds = WeatherDataset(root=data_root, split="train", clip_len=1, stride=args.stride,
+                               download=args.download)
+    index = weather_ds.index
     print(f"Total frames: {len(index)}", flush=True)
 
-    target_mean, target_std = compute_train_stats(index)
+    target_mean, target_std = compute_train_stats(weather_ds)
     print(f"Target mean: {target_mean.tolist()}", flush=True)
     print(f"Target std:  {target_std.tolist()}", flush=True)
 
@@ -173,7 +173,6 @@ def main() -> None:
     print(f"Train: {len(train_items)}, Val: {len(val_items)}", flush=True)
     print(f"Using {'cached' if cache_root else 'slow'} image loading", flush=True)
 
-    weather_ds = WeatherDataset(index=index)
     full_ds = WeatherDatasetPair(index, weather_ds, target_mean, target_std, data_root, cache_root)
 
     loader_kwargs = dict(

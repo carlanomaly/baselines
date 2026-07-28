@@ -6,3 +6,11 @@ carlanomaly @ git+https://github.com/carlanomaly/devkit
 torchvision
 tqdm
 tensorboard  # SummaryWriter logging in the train scripts
+
+# lidar_panoptic baseline / multimodal's point detector (vendored Mask4Former,
+# see baselines/_vendor/mask4former/NOTICE.md). spconv 2.x doesn't bind to
+# PyTorch's C++ ABI, so this works fine alongside a much newer torch than the
+# checkpoint was originally trained under.
+spconv-cu124==2.3.8
+fpsample
+omegaconf  # needed to unpickle the Lightning checkpoint's hyper_parameters

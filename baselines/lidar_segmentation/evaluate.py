@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 import json
 import pprint
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -24,9 +23,8 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
 from carlanomaly.index import ScenarioIndex
+from carlanomaly.datasets.pointcloud import PointCloudDataset
 from carlanomaly.datasets import WithIdentifiers
 from carlanomaly.evaluator import (
     PointEvaluator,
@@ -143,9 +141,9 @@ def main() -> None:
     model = model.to(device).eval()
     model = torch.compile(model)
 
-    print("Building test index …", flush=True)
-    index = ScenarioIndex(args.data_root, split="test", clip_len=1, stride=1,
-                          download=args.download, parts=["base", "lidar"])
+    print("Building dataset index …", flush=True)
+    index = PointCloudDataset(root=args.data_root, split="test", clip_len=1, stride=1,
+                              download=args.download).index
     print(f"Evaluating on {len(index)} frames", flush=True)
 
     eval_ds = WithIdentifiers(EvalDataset(index, class_map))
@@ -162,7 +160,7 @@ def main() -> None:
 
     point_eval = PointEvaluator()
     sensor_eval = SensorEvaluator(sensor="lidar")
-    obs_eval = TimestepEvaluator()
+    timestep_eval = TimestepEvaluator()
     scenario_eval = ScenarioEvaluator()
     conf = torch.zeros(num_classes, num_classes, dtype=torch.long, device=device)
     frame_scores_gpu: list[torch.Tensor] = []  # deferred to one D2H after the loop
@@ -202,7 +200,7 @@ def main() -> None:
 
     frame_scores = torch.cat(frame_scores_gpu).cpu().tolist()  # one D2H for all batches
     sensor_eval.update(frame_scores, frame_sids, frame_fids)
-    obs_eval.update(frame_scores, frame_sids, frame_fids)
+    timestep_eval.update(frame_scores, frame_sids, frame_fids)
 
     for sid, score in sensor_eval.max_per_scenario().items():
         scenario_eval.update(score, sid)
@@ -210,7 +208,7 @@ def main() -> None:
     results = {
         "point": point_eval.compute(),
         "sensor": sensor_eval.compute(),
-        "observation": obs_eval.compute(),
+        "timestep": timestep_eval.compute(),
         "scenario": scenario_eval.compute(),
     }
 
@@ -234,7 +232,7 @@ def main() -> None:
 
     out_dir = _HERE
     sensor_eval.to_dataframe().to_feather(out_dir / "scores_sensor.feather")
-    obs_eval.to_dataframe().to_feather(out_dir / "scores_observation.feather")
+    timestep_eval.to_dataframe().to_feather(out_dir / "scores_timestep.feather")
     scenario_eval.to_dataframe().to_feather(out_dir / "scores_scenario.feather")
     print(f"Score DataFrames saved to {out_dir}", flush=True)
 

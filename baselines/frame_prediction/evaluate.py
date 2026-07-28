@@ -15,15 +15,12 @@ import argparse
 import json
 import math
 import pprint
-import sys
 from pathlib import Path
 
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.rgb import RGBDataset
@@ -48,10 +45,10 @@ class EvalDataset(Dataset):
     """Wraps RGB clips for FFP evaluation. Anomaly labels are loaded by the
     evaluators themselves."""
 
-    def __init__(self, index: ScenarioIndex, context_frames: int) -> None:
-        self._index = index
+    def __init__(self, rgb_ds: RGBDataset, context_frames: int) -> None:
+        self._index = rgb_ds.index
         self._T = context_frames
-        self._rgb = RGBDataset(index=index, direction="front")
+        self._rgb = rgb_ds
 
     @property
     def index(self) -> ScenarioIndex:
@@ -115,12 +112,12 @@ def main() -> None:
     model = torch.compile(model)
 
     clip_len = context_frames + 1
-    print("Building test index …", flush=True)
-    index = ScenarioIndex(args.data_root, split="test", clip_len=clip_len, stride=1,
-                          download=args.download, parts=["base"])
-    print(f"Evaluating on {len(index)} clips", flush=True)
+    print("Building dataset index …", flush=True)
+    rgb_ds = RGBDataset(root=args.data_root, split="test", direction="front",
+                       clip_len=clip_len, stride=1, download=args.download)
+    print(f"Evaluating on {len(rgb_ds)} clips", flush=True)
 
-    eval_ds = WithIdentifiers(EvalDataset(index, context_frames))
+    eval_ds = WithIdentifiers(EvalDataset(rgb_ds, context_frames))
     loader = DataLoader(
         eval_ds,
         batch_size=args.batch_size,
@@ -134,7 +131,7 @@ def main() -> None:
 
     pixel_eval = PixelEvaluator(sensor="front")
     sensor_eval = SensorEvaluator(sensor="front")
-    obs_eval = TimestepEvaluator()
+    timestep_eval = TimestepEvaluator()
     scenario_eval = ScenarioEvaluator()
     reduce = _REDUCE[args.reduction]
     total_mse = 0.0
@@ -174,7 +171,7 @@ def main() -> None:
 
     frame_scores = torch.cat(frame_scores_gpu).cpu().tolist()  # one D2H for all batches
     sensor_eval.update(frame_scores, frame_sids, frame_fids)
-    obs_eval.update(frame_scores, frame_sids, frame_fids)
+    timestep_eval.update(frame_scores, frame_sids, frame_fids)
 
     for sid, score in sensor_eval.max_per_scenario().items():
         scenario_eval.update(score, sid)
@@ -182,7 +179,7 @@ def main() -> None:
     results = {
         "pixel": pixel_eval.compute(),
         "sensor": sensor_eval.compute(),
-        "observation": obs_eval.compute(),
+        "timestep": timestep_eval.compute(),
         "scenario": scenario_eval.compute(),
     }
 
@@ -204,7 +201,7 @@ def main() -> None:
 
     out_dir = _HERE
     sensor_eval.to_dataframe().to_feather(out_dir / "scores_sensor.feather")
-    obs_eval.to_dataframe().to_feather(out_dir / "scores_observation.feather")
+    timestep_eval.to_dataframe().to_feather(out_dir / "scores_timestep.feather")
     scenario_eval.to_dataframe().to_feather(out_dir / "scores_scenario.feather")
     print(f"Score DataFrames saved to {out_dir}", flush=True)
 

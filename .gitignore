@@ -10,8 +10,10 @@ dist/
 venv/
 env/
 
-# Downloaded dataset (default --data-root) and the optional weather image cache
+# Downloaded dataset (default --data-root, or this machine's local --data-root
+# name) and the optional weather image cache
 data/
+carlanomaly/
 weather_cache_rgb224/
 
 # Training / evaluation artifacts (regenerate with the train/evaluate scripts)
@@ -22,7 +24,6 @@ runs/
 *.ckpt
 *.feather
 results.json
-class_map.json
 
 # IDEs / OS
 .vscode/

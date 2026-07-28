@@ -26,6 +26,7 @@ CKPTS=(
   "rgb_segmentation:deeplabv3_r50_msp.pt"
   "lidar_segmentation:pointnet_seg.pt"
   "frame_prediction:unet_ffp.pt"
+  "lidar_panoptic:mask4former_carla.ckpt"
 )
 
 # Print the remote Content-Length in bytes, or nothing if unavailable.

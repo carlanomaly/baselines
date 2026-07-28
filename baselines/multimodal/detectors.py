@@ -3,12 +3,14 @@
 Each public function returns a ``dict[(scenario_id, frame_id) -> float]`` of
 per-frame anomaly scores:
 
-- :func:`run_seg_frame_scores` / :func:`run_point_frame_scores` — learned MaxLogit
-  detectors (``-max_c logits``, reduced by ``max`` over the frame).  Used to
-  score an arbitrary index (e.g. the validation subset for normalization).
+- :func:`run_seg_frame_scores` / :func:`run_point_frame_scores` — learned MaxLogit-
+  style detectors (reduced by ``max`` over the frame). Used to score an
+  arbitrary index (e.g. the validation subset for normalization).
 - :func:`collision_frame_scores` — ``1.0`` if any collision that frame.
-- :func:`weather_frame_scores` — ``1.0`` if the GT weather vector changed more
-  than ``threshold`` (max abs delta across columns) vs the previous frame.
+- :func:`run_weather_frame_scores` — normalized squared residual between the
+  weather-prediction model's from-image weather estimate and the true weather
+  vector (see ``baselines/weather_prediction/evaluate.py``); a real, non-oracle
+  detector, unlike a rule that reads the ground-truth weather delta directly.
 
 ``scenario_id`` is ``str(record.path)`` to match the keys used by the saved
 sensor/observation score feathers of the other baselines.
@@ -17,7 +19,7 @@ sensor/observation score feathers of the other baselines.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -29,8 +31,16 @@ from tqdm import tqdm
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.datasets.weather import WeatherDataset
 from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
-from baselines.lidar_segmentation.model import PointNetSeg
+from baselines.lidar_panoptic.evaluate import (
+    EvalDataset as _PanopticEvalDataset,
+    eval_collate as _panoptic_eval_collate,
+    build_model as _build_panoptic_model,
+    compute_point_scores,
+)
+from baselines.weather_prediction.evaluate import WeatherEvalPair
+from baselines.weather_prediction.model import WeatherPredictor
 
 FrameKey = Tuple[str, int]
 TARGET_H, TARGET_W = 540, 960
@@ -114,47 +124,6 @@ def run_seg_frame_scores(
     return scores
 
 
-class _PointScoreDataset(Dataset):
-    """Raw LiDAR xyz for one frame (variable length)."""
-
-    def __init__(self, index: ScenarioIndex) -> None:
-        self._index = index
-
-    @property
-    def index(self) -> ScenarioIndex:
-        return self._index
-
-    def __len__(self) -> int:
-        return len(self._index)
-
-    def __getitem__(self, idx: int) -> dict:
-        rec, _ = self._index[idx]
-        frame_id = self._index.timesteps_for(idx)[0]
-        pc_path = rec.path / "pointclouds" / f"{frame_id:06d}.feather"
-        df = pd.read_feather(pc_path, columns=["x", "y", "z"])
-        pts = torch.from_numpy(df[["x", "y", "z"]].values.astype(np.float32))
-        return {"pts": pts, "n_points": len(pts)}
-
-
-def _point_collate(batch: List[dict]) -> dict:
-    data = [b["data"] for b in batch]
-    max_n = max(d["n_points"] for d in data)
-    B = len(batch)
-    pts_padded = torch.zeros(B, max_n, 3)
-    mask = torch.zeros(B, max_n, dtype=torch.bool)
-    for i, d in enumerate(data):
-        n = d["n_points"]
-        pts_padded[i, :n] = d["pts"]
-        mask[i, :n] = True
-    return {
-        "pts": pts_padded,
-        "mask": mask,
-        "scenario_id": [b["scenario_id"] for b in batch],
-        "timestep_id": [int(b["timesteps"][0]) for b in batch],
-        "n_points": [d["n_points"] for d in data],
-    }
-
-
 @torch.no_grad()
 def run_point_frame_scores(
     index: ScenarioIndex,
@@ -164,28 +133,25 @@ def run_point_frame_scores(
     num_workers: int = 8,
     desc: str = "point",
 ) -> Dict[FrameKey, float]:
-    """MaxLogit frame scores (max over real points) for every frame in ``index``."""
-    model = PointNetSeg(ckpt["num_classes"], input_dim=3)
-    _load_state(model, ckpt)
+    """Mask4Former panoptic-confidence frame scores (max over real points) for
+    every frame in ``index``. ``batch_size`` is a no-op (kept for call-site
+    compatibility): Mask4Former processes one frame at a time, same as the
+    standalone ``lidar_panoptic`` baseline it shares its scoring code with."""
+    model = _build_panoptic_model(ckpt)
     model = model.to(device).eval()
 
-    ds = WithIdentifiers(_PointScoreDataset(index))
+    ds = WithIdentifiers(_PanopticEvalDataset(index))
     loader = DataLoader(
-        ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
-        pin_memory=True, collate_fn=_point_collate, persistent_workers=num_workers > 0,
+        ds, batch_size=1, shuffle=False, num_workers=num_workers,
+        pin_memory=True, collate_fn=_panoptic_eval_collate, persistent_workers=num_workers > 0,
     )
 
     scores: Dict[FrameKey, float] = {}
-    for batch in tqdm(loader, desc=desc, unit="batch"):
-        pts = batch["pts"].to(device, non_blocking=True)
-        mask = batch["mask"].to(device, non_blocking=True)
-        logits = model(pts, pad_mask=mask)  # (B, N, C)
-        # MaxLogit anomaly score, matching the standalone lidar_segmentation baseline.
-        point_scores = -logits.amax(dim=2)  # (B, N)
-        point_scores = point_scores.masked_fill(~mask, float("-inf"))
-        frame = point_scores.amax(dim=1).cpu().tolist()  # (B,)
-        for sid, fid, s in zip(batch["scenario_id"], batch["timestep_id"], frame):
-            scores[(sid, int(fid))] = float(s)
+    for batch in tqdm(loader, desc=desc, unit="frame"):
+        point_scores = compute_point_scores(model, batch, device)
+        sid = batch["scenario_id"]
+        fid = batch["timestep_id"]
+        scores[(sid, int(fid))] = float(point_scores.max())
     return scores
 
 
@@ -210,21 +176,51 @@ def collision_frame_scores(index: ScenarioIndex) -> Dict[FrameKey, float]:
     return scores
 
 
-def weather_frame_scores(index: ScenarioIndex, threshold: float = 0.5) -> Dict[FrameKey, float]:
-    """``1.0`` if the GT weather changed more than ``threshold`` vs the previous
-    frame (max abs delta across all weather columns), else ``0.0``.
+@torch.no_grad()
+def run_weather_frame_scores(
+    index: ScenarioIndex,
+    ckpt: dict,
+    device: torch.device,
+    batch_size: int = 128,
+    num_workers: int = 8,
+    data_root: Path | str = ".",
+    cache_root: Optional[Path] = None,
+    desc: str = "weather",
+) -> Dict[FrameKey, float]:
+    """Weather-prediction-residual frame scores: normalized squared error
+    between the model's from-image weather estimate and the true weather
+    vector, summed over target columns (see
+    ``baselines/weather_prediction/evaluate.py``). Higher = the visual scene
+    looks less consistent with a normal weather trajectory."""
+    target_cols = ckpt["target_cols"]
+    target_idx = ckpt["target_idx"]
+    target_mean = ckpt["target_mean"].to(device)
+    target_std = ckpt["target_std"].to(device)
+    img_size = ckpt["img_size"]
 
-    Frame 0 has no predecessor and always scores ``0.0``.
-    """
+    model = WeatherPredictor(n_outputs=len(target_cols))
+    state = {k.replace("_orig_mod.", ""): v for k, v in ckpt["model_state_dict"].items()}
+    model.load_state_dict(state)
+    model = model.to(device).eval()
+
+    weather_ds = WeatherDataset(index=index)
+    ds = WithIdentifiers(
+        WeatherEvalPair(index, weather_ds, target_idx, img_size, Path(data_root), cache_root)
+    )
+    loader = DataLoader(
+        ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
+        pin_memory=True, collate_fn=carlanomaly_collate_fn, persistent_workers=num_workers > 0,
+    )
+
     scores: Dict[FrameKey, float] = {}
-    for rec in index.records:
-        sid = str(rec.path)
-        w_path = rec.path / "weather.feather"
-        w = pd.read_feather(w_path).values.astype(np.float32)  # (n_frames, 14)
-        delta = np.zeros(w.shape[0], dtype=np.float32)
-        if w.shape[0] > 1:
-            delta[1:] = np.abs(np.diff(w, axis=0)).max(axis=1)
-        for fid in range(rec.n_timesteps):
-            d = delta[fid] if fid < len(delta) else 0.0
-            scores[(sid, fid)] = 1.0 if d > threshold else 0.0
+    for batch in tqdm(loader, desc=desc, unit="batch"):
+        imgs = batch["data"]["rgb"].to(device, non_blocking=True)
+        targets = batch["data"]["target"].to(device, non_blocking=True)
+        timestep_ids = batch["timesteps"][:, 0].tolist()
+
+        preds_norm = model(imgs).float()
+        target_norm = (targets - target_mean) / (target_std + 1e-8)
+        resid = ((preds_norm - target_norm) ** 2).sum(dim=1)
+        for sid, fid, s in zip(batch["scenario_id"], timestep_ids, resid.cpu().tolist()):
+            scores[(sid, int(fid))] = float(s)
     return scores

@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import json
 import random
-import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -19,8 +18,6 @@ from torch.utils.data import DataLoader, Dataset, Subset
 from torch.utils.tensorboard import SummaryWriter
 from torchvision.models.segmentation import deeplabv3_resnet50
 from tqdm import tqdm
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.rgb import RGBDataset
@@ -174,15 +171,15 @@ def main() -> None:
     num_classes = max(class_map.values()) + 1
     print(f"Class map: {len(class_map)} original IDs → {num_classes} contiguous classes", flush=True)
 
-    print("Building ScenarioIndex …", flush=True)
-    index = ScenarioIndex(args.data_root, split="train", clip_len=1, stride=1,
-                          download=args.download, parts=["base"])
+    print("Building dataset index …", flush=True)
+    rgb_ds = RGBDataset(root=args.data_root, split="train", direction="front",
+                        clip_len=1, stride=1, download=args.download)
+    index = rgb_ds.index
+    seg_ds = SegmentationDataset(index=index, direction="front", download=False)
 
     train_items, val_items = _split_by_scenario(index, args.val_fraction)
     print(f"Train: {len(train_items)} frames, Val: {len(val_items)} frames", flush=True)
 
-    rgb_ds = RGBDataset(index=index, direction="front")
-    seg_ds = SegmentationDataset(index=index, direction="front")
     full_ds = SegTrainDataset(rgb_ds, seg_ds, class_map)
 
     train_loader = DataLoader(

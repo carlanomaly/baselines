@@ -11,8 +11,9 @@ anomaly detection for autonomous driving, built on CARLA simulator data).
 ## Reproduce
 
 ```bash
-# 1. Install the dev kit + baseline deps.
+# 1. Install the dev kit + baseline deps, and the baselines package itself.
 pip install -r requirements.txt
+pip install -e .
 
 # 2. Fetch the pretrained checkpoints into baselines/<method>/checkpoints/.
 ./download_checkpoints.sh
@@ -36,9 +37,11 @@ parts already present on later runs.
 
 ### Checkpoints
 
-`download_checkpoints.sh` fetches the three published checkpoints
-(`rgb_segmentation`, `lidar_segmentation`, `frame_prediction`) into
-`baselines/<method>/checkpoints/`, where `evaluate.py` looks for them. The
+`download_checkpoints.sh` fetches the published checkpoints
+(`rgb_segmentation`, `lidar_segmentation`, `frame_prediction`,
+`lidar_panoptic`) into `baselines/<method>/checkpoints/`, where `evaluate.py`
+looks for them. `multimodal` reuses the `rgb_segmentation` and
+`lidar_panoptic` checkpoints directly, no separate download. The
 `weather_prediction` baseline has no published checkpoint — train it locally.
 Override the host with the `CARLANOMALY_BASE_URL` environment variable.
 
@@ -48,10 +51,10 @@ Override the host with the `CARLANOMALY_BASE_URL` environment variable.
 python baselines/rgb_segmentation/train.py --gpu 0 --batch-size 16
 ```
 
-The `rgb_segmentation` and `lidar_segmentation` baselines need a class map
-first: `python baselines/rgb_segmentation/discover_classes.py` writes
-`class_map.json` (the LiDAR baseline reuses the RGB one). Frame prediction
-supports multi-GPU via `torchrun`.
+The `rgb_segmentation` and `lidar_segmentation` baselines share a class map,
+committed at `baselines/rgb_segmentation/class_map.json`. Regenerate it with
+`python baselines/rgb_segmentation/discover_classes.py` if the dataset's class
+set ever changes. Frame prediction supports multi-GPU via `torchrun`.
 
 ### GPU selection
 
@@ -68,16 +71,37 @@ then correct).
 | `frame_prediction/` | U-Net future-frame prediction | per-pixel MSE (`(pred − target)²`) |
 | `multimodal/` | late fusion of seg / point / collision / weather detectors | per-scenario quantile-then-max fusion |
 | `weather_prediction/` | weather-prediction baseline | — |
+| `lidar_panoptic/` | pretrained Mask4Former (4D panoptic LiDAR segmentation) | per-point negative panoptic confidence |
 
 Each baseline provides `train.py` and/or `evaluate.py` plus a `model.py`.
+`multimodal`'s point-cloud detector is `lidar_panoptic`'s Mask4Former model
+(not `lidar_segmentation`'s PointNet) — see `baselines/multimodal/detectors.py`.
+
+### `lidar_panoptic`
+
+`lidar_panoptic/evaluate.py` scores a pretrained
+[Mask4Former](https://github.com/YilmazKadir/Mask4Former) checkpoint (MIT
+license). The model code is vendored at `baselines/_vendor/mask4former/` —
+see that directory's `NOTICE.md` for provenance and attribution. A few things
+worth knowing:
+
+- requires `spconv-cu124`, `fpsample`, and `omegaconf` (already in
+  `requirements.txt`) — spconv 2.x doesn't bind to PyTorch's C++ ABI, so this
+  works fine alongside a much newer torch than the checkpoint was originally
+  trained under;
+- processes one frame at a time (no batching), so a full run across the test
+  split takes several hours. Use `--sample-stride N` to evaluate every Nth
+  frame for a quick preview before committing to a full run;
+- uses single-frame inference even though the checkpoint was trained on
+  2-sweep concatenated input — see the module docstring for the tradeoff.
 
 ## Evaluation tiers
 
 Scores are evaluated at four tiers — **sample** (pixel/point), **sensor**,
-**observation**, and **scenario** — via the `carlanomaly.evaluator` module.
+**timestep**, and **scenario** — via the `carlanomaly.evaluator` module.
 
 ## Artifacts (not tracked)
 
-Model weights (`*.pt`), score tables (`*.feather`), `results.json`,
-`class_map.json`, and TensorBoard `runs/` are git-ignored; regenerate them with
-the train/evaluate scripts.
+Model weights (`*.pt`), score tables (`*.feather`), `results.json`, and
+TensorBoard `runs/` are git-ignored; regenerate them with the train/evaluate
+scripts.

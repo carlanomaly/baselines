@@ -16,7 +16,6 @@ import argparse
 import math
 import os
 import random
-import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -28,8 +27,6 @@ from torch.utils.data import DataLoader, Dataset, Subset
 from torch.utils.data.distributed import DistributedSampler
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from carlanomaly.index import ScenarioIndex
 from carlanomaly.datasets.rgb import RGBDataset
@@ -181,14 +178,18 @@ def main() -> None:
         dist.barrier()
 
     if rank == 0:
-        print("Building ScenarioIndex …", flush=True)
-    index = ScenarioIndex(args.data_root, split="train", clip_len=clip_len, stride=1)
+        print("Building dataset index …", flush=True)
+    # Data was already fetched by the rank-0 `ensure_parts` call above (and every
+    # rank has waited at the barrier for it), so every rank builds its own
+    # RGBDataset with download=False rather than racing to re-download.
+    rgb_ds = RGBDataset(root=args.data_root, split="train", direction="front",
+                       clip_len=clip_len, stride=1, download=False)
+    index = rgb_ds.index
 
     train_items, val_items = _split_by_scenario(index, args.val_fraction)
     if rank == 0:
         print(f"Train: {len(train_items)} clips, Val: {len(val_items)} clips", flush=True)
 
-    rgb_ds = RGBDataset(index=index, direction="front")
     full_ds = FFPDataset(rgb_ds, context_frames=args.context_frames)
 
     train_subset = Subset(full_ds, train_items)
