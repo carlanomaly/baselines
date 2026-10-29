@@ -260,6 +260,13 @@ def main() -> None:
     )
     parser.add_argument("--val-stride", type=int, default=10)
     parser.add_argument(
+        "--reuse-val-cache", action="store_true",
+        help="reuse the seg/ffp validation scores saved by a previous run "
+             "(raw_scores_val*.feather) when they cover exactly the current validation "
+             "frames, instead of re-scoring them; only valid if neither checkpoint, "
+             "--mask2former-score nor the validation split changed since.",
+    )
+    parser.add_argument(
         "--val-seed", type=int, default=42,
         help="must match the training-time split seed so the held-out scenarios "
              "are exactly those the models did not train on.",
@@ -326,15 +333,29 @@ def main() -> None:
     print(f"  val scenarios: {len(val_index.records)} (held out from training), "
           f"frames: {len(val_index)} (seg) / {len(ffp_val_index)} (ffp)", flush=True)
 
-    print("Scoring validation frames (seg = Mask2Former RbA) …", flush=True)
-    val_seg = run_mask2former_frame_scores(
-        val_index, mask2former_ckpt, device, args.seg_batch_size, args.num_workers,
-        score=args.mask2former_score, desc="val-seg",
-    )
-    print("Scoring validation frames (ffp) …", flush=True)
-    val_ffp = run_ffp_frame_scores(
-        ffp_val_index, ffp_ckpt, device, args.ffp_batch_size, args.num_workers, desc="val-ffp",
-    )
+    val_seg = val_ffp = None
+    if args.reuse_val_cache:
+        val_seg = _cached_val_component(OUT_DIR / "raw_scores_val.feather", "seg", val_scenarios)
+        val_ffp = _cached_val_component(OUT_DIR / "raw_scores_val_ffp.feather", "ffp", val_scenarios)
+        if val_seg is not None and len(val_seg) != len(val_index):
+            val_seg = None
+        if val_ffp is not None and len(val_ffp) != len(ffp_val_index):
+            val_ffp = None
+    if val_seg is None:
+        print("Scoring validation frames (seg = Mask2Former RbA) …", flush=True)
+        val_seg = run_mask2former_frame_scores(
+            val_index, mask2former_ckpt, device, args.seg_batch_size, args.num_workers,
+            score=args.mask2former_score, desc="val-seg",
+        )
+    else:
+        print(f"  reused cached seg scores for {len(val_seg)} validation frames", flush=True)
+    if val_ffp is None:
+        print("Scoring validation frames (ffp) …", flush=True)
+        val_ffp = run_ffp_frame_scores(
+            ffp_val_index, ffp_ckpt, device, args.ffp_batch_size, args.num_workers, desc="val-ffp",
+        )
+    else:
+        print(f"  reused cached ffp scores for {len(val_ffp)} validation frames", flush=True)
 
     print("Loading validation frames (weather, unaffected by the seg/ffp swap) …", flush=True)
     val_weather = (_cached_val_component(OUT_DIR / "raw_scores_val.feather", "weather", val_scenarios)
@@ -345,7 +366,7 @@ def main() -> None:
             val_index, weather_ckpt, device, args.weather_batch_size, args.num_workers,
             data_root=args.data_root, desc="val-weather",
         )
-    else:
+    elif val_weather:
         print(f"  reused cached weather scores for {len(val_weather)} validation frames", flush=True)
 
     seg_keys = list(val_seg.keys())
