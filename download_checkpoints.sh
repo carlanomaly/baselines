@@ -11,7 +11,8 @@
 # Usage:
 #   ./download_checkpoints.sh
 #
-# Note: weather_prediction has no published checkpoint yet — train it locally.
+# Note: rgb_mask2former, vjepa_prediction and weather_prediction have no
+# published checkpoint yet — train them locally.
 
 set -euo pipefail
 
@@ -26,7 +27,7 @@ CKPTS=(
   "rgb_segmentation:deeplabv3_r50_msp.pt"
   "lidar_segmentation:pointnet_seg.pt"
   "frame_prediction:unet_ffp.pt"
-  "lidar_panoptic:mask4former_carla.ckpt"
+  "lidar_panoptic:mask4former.pt"
 )
 
 # Print the remote Content-Length in bytes, or nothing if unavailable.

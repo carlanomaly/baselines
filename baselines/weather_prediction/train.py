@@ -143,9 +143,8 @@ def main() -> None:
     parser.add_argument("--log-dir", type=str, default=str(_HERE / "runs"))
     parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
                         help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--no-download", dest="download", action="store_false",
-                        help="do not auto-download missing dataset parts")
-    parser.set_defaults(download=True)
+    parser.add_argument("--download", action="store_true",
+                        help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")

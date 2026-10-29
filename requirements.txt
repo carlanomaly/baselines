@@ -14,3 +14,9 @@ tensorboard  # SummaryWriter logging in the train scripts
 spconv-cu124==2.3.8
 fpsample
 omegaconf  # needed to unpickle the Lightning checkpoint's hyper_parameters
+
+# rgb_mask2former baseline. Mask2Former is taken from HuggingFace rather than
+# the original detectron2 implementation, which does not build against current
+# torch/CUDA — so nothing needs vendoring here, and the RbA score is computed
+# directly from the model's query outputs (see that baseline's model.py).
+transformers

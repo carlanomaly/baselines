@@ -7,6 +7,9 @@ per-frame anomaly scores:
   style detectors (reduced by ``max`` over the frame). Used to score an
   arbitrary index (e.g. the validation subset for normalization).
 - :func:`collision_frame_scores` — ``1.0`` if any collision that frame.
+- :func:`weather_change_frame_scores` — how far the logged weather vector has
+  moved since the scenario's first timestep, in units of its per-column std on
+  the train split (the multimodal baseline's weather detector).
 - :func:`run_weather_frame_scores` — normalized squared residual between the
   weather-prediction model's from-image weather estimate and the true weather
   vector (see ``baselines/weather_prediction/evaluate.py``); a real, non-oracle
@@ -156,6 +159,156 @@ def run_point_frame_scores(
 
 
 # ---------------------------------------------------------------------------
+# Modernized learned detectors: Mask2Former+RbA replaces the DeepLabV3 ``seg``
+# detector above, and the FFP U-Net replaces the LiDAR/Mask4Former ``point``
+# detector with a temporal one. ``run_seg_frame_scores``/``run_point_frame_scores``
+# above are kept for reference/rollback but are no longer called by evaluate.py.
+# ---------------------------------------------------------------------------
+
+from torchvision.transforms.functional import normalize as _imagenet_normalize
+from baselines.rgb_mask2former.model import build_model as _build_mask2former_model
+from baselines.rgb_mask2former.evaluate import compute_pixel_scores as _mask2former_pixel_scores
+from baselines.frame_prediction.model import UNetFFP
+
+_IMAGENET_MEAN = [0.485, 0.456, 0.406]
+_IMAGENET_STD = [0.229, 0.224, 0.225]
+
+
+class _Mask2FormerScoreDataset(Dataset):
+    """Front-camera RGB, resized + ImageNet-normalized for Mask2Former."""
+
+    def __init__(self, index: ScenarioIndex) -> None:
+        self._index = index
+        self._rgb = RGBDataset(index=index, direction="front")
+
+    @property
+    def index(self) -> ScenarioIndex:
+        return self._index
+
+    def __len__(self) -> int:
+        return len(self._index)
+
+    def __getitem__(self, idx: int) -> dict:
+        rgb = self._rgb[idx].squeeze(0)
+        rgb = F.interpolate(
+            rgb.unsqueeze(0), size=(TARGET_H, TARGET_W),
+            mode="bilinear", align_corners=False,
+        ).squeeze(0)
+        rgb = _imagenet_normalize(rgb, _IMAGENET_MEAN, _IMAGENET_STD)
+        return {"rgb": rgb}
+
+
+@torch.no_grad()
+def run_mask2former_frame_scores(
+    index: ScenarioIndex,
+    ckpt: dict,
+    device: torch.device,
+    batch_size: int = 8,
+    num_workers: int = 8,
+    score: str = "rba",
+    desc: str = "mask2former",
+) -> Dict[FrameKey, float]:
+    """RbA/MaxLogit frame scores (max over pixels) for every frame in ``index``,
+    using an ``rgb_mask2former`` checkpoint. Replaces ``run_seg_frame_scores``
+    (DeepLabV3) as the multimodal baseline's segmentation-based detector."""
+    model = _build_mask2former_model(ckpt["num_classes"], pretrained=ckpt.get("pretrained"))
+    state = {k.removeprefix("_orig_mod."): v for k, v in ckpt["model_state_dict"].items()}
+    model.load_state_dict(state)
+    model = model.to(device).eval()
+
+    ds = WithIdentifiers(_Mask2FormerScoreDataset(index))
+    loader = DataLoader(
+        ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
+        pin_memory=True, collate_fn=carlanomaly_collate_fn, persistent_workers=num_workers > 0,
+    )
+
+    scores: Dict[FrameKey, float] = {}
+    for batch in tqdm(loader, desc=desc, unit="batch"):
+        images = batch["data"]["rgb"].to(device, non_blocking=True)
+        scenario_ids = batch["scenario_id"]
+        timestep_ids = batch["timesteps"][:, 0].tolist()
+        pixel_scores = _mask2former_pixel_scores(model, images, score=score)
+        frame = pixel_scores.amax(dim=(-1, -2)).cpu().tolist()
+        for sid, fid, s in zip(scenario_ids, timestep_ids, frame):
+            scores[(sid, int(fid))] = float(s)
+    return scores
+
+
+class _FFPScoreDataset(Dataset):
+    """Rolling (context, target) clips for the FFP U-Net, same shape as
+    ``frame_prediction/evaluate.py``'s ``EvalDataset``."""
+
+    def __init__(self, rgb_ds: RGBDataset, context_frames: int) -> None:
+        self._index = rgb_ds.index
+        self._T = context_frames
+        self._rgb = rgb_ds
+
+    @property
+    def index(self) -> ScenarioIndex:
+        return self._index
+
+    def __len__(self) -> int:
+        return len(self._index)
+
+    def __getitem__(self, idx: int) -> dict:
+        clip = self._rgb[idx]
+        clip_small = F.interpolate(
+            clip, size=(TARGET_H, TARGET_W), mode="bilinear", align_corners=False,
+        )
+        context = clip_small[: self._T].reshape(-1, TARGET_H, TARGET_W)
+        target = clip_small[self._T]
+        return {"context": context, "target": target}
+
+
+@torch.no_grad()
+def run_ffp_frame_scores(
+    index: ScenarioIndex,
+    ckpt: dict,
+    device: torch.device,
+    batch_size: int = 16,
+    num_workers: int = 8,
+    desc: str = "ffp",
+) -> Dict[FrameKey, float]:
+    """Max-pixel squared prediction-error frame scores, using the
+    ``frame_prediction`` (FFP U-Net) checkpoint. Replaces
+    ``run_point_frame_scores`` (LiDAR/Mask4Former) as the multimodal
+    baseline's temporal detector.
+
+    ``index`` must have been built with ``clip_len == ckpt["context_frames"] + 1``
+    (unlike the other detectors, which use ``clip_len=1``) so each item is a
+    rolling (context, target) clip. FFP therefore cannot score a scenario's
+    leading ``context_frames`` timesteps (no prior context yet) -- the
+    returned dict simply omits those keys, and callers must supply a fallback
+    for them (evaluate.py uses a normalized score of 0.0, i.e. "no signal").
+    """
+    context_frames = ckpt["context_frames"]
+    model = UNetFFP(context_frames=context_frames)
+    state = {k.removeprefix("_orig_mod."): v for k, v in ckpt["model_state_dict"].items()}
+    model.load_state_dict(state)
+    model = model.to(device).eval()
+
+    rgb_ds = RGBDataset(index=index, direction="front")
+    ds = WithIdentifiers(_FFPScoreDataset(rgb_ds, context_frames))
+    loader = DataLoader(
+        ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
+        pin_memory=True, collate_fn=carlanomaly_collate_fn, persistent_workers=num_workers > 0,
+    )
+
+    scores: Dict[FrameKey, float] = {}
+    for batch in tqdm(loader, desc=desc, unit="batch"):
+        context = batch["data"]["context"].to(device, non_blocking=True)
+        target = batch["data"]["target"].to(device, non_blocking=True)
+        scenario_ids = batch["scenario_id"]
+        timestep_ids = batch["timesteps"][:, context_frames].tolist()
+        pred = model(context)
+        pixel_scores_small = (pred - target).pow(2).mean(dim=1)
+        frame = pixel_scores_small.amax(dim=(-1, -2)).cpu().tolist()
+        for sid, fid, s in zip(scenario_ids, timestep_ids, frame):
+            scores[(sid, int(fid))] = float(s)
+    return scores
+
+
+# ---------------------------------------------------------------------------
 # Rule-based detectors (collision + weather), no model
 # ---------------------------------------------------------------------------
 
@@ -173,6 +326,36 @@ def collision_frame_scores(index: ScenarioIndex) -> Dict[FrameKey, float]:
                 coll_frames = set(int(f) for f in df["frame"].values)
         for fid in range(rec.n_timesteps):
             scores[(sid, fid)] = 1.0 if fid in coll_frames else 0.0
+    return scores
+
+
+def weather_change_scale(index: ScenarioIndex) -> pd.Series:
+    """Per-column std of the logged weather over every frame of ``index``
+    (meant for the train split), restricted to columns that vary there.
+
+    Columns constant in training (e.g. ``dust_storm``, ``scattering_intensity``)
+    have no scale to measure a change against and are left out, as in the
+    weather-prediction baseline.
+    """
+    weather = pd.concat([pd.read_feather(rec.path / "weather.feather") for rec in index.records])
+    std = weather.std()
+    return std[std > 1e-6]
+
+
+def weather_change_frame_scores(index: ScenarioIndex, scale: pd.Series) -> Dict[FrameKey, float]:
+    """How far the logged weather has moved since the scenario's first
+    timestep: the Euclidean norm of the change per column, in units of
+    ``scale`` (see :func:`weather_change_scale`). Causal, ``0.0`` while the
+    weather is unchanged, and growing with the size of the change.
+    """
+    cols = list(scale.index)
+    scores: Dict[FrameKey, float] = {}
+    for rec in index.records:
+        sid = str(rec.path)
+        w = pd.read_feather(rec.path / "weather.feather")[cols]
+        z = (w - w.iloc[0]) / scale
+        for fid, v in enumerate(np.sqrt((z ** 2).sum(axis=1)).to_numpy()[: rec.n_timesteps]):
+            scores[(sid, fid)] = float(v)
     return scores
 
 
@@ -203,6 +386,13 @@ def run_weather_frame_scores(
     model.load_state_dict(state)
     model = model.to(device).eval()
 
+    # Columns with zero variance on the training set (e.g. dust_storm, which is
+    # always 0 in normal/train data) get target_std == 0. Dividing by (std + 1e-8)
+    # then amplifies any nonzero test-time value ~1e8x, so a single such column
+    # can blow the residual up to ~1e18 and swamp the other four. Exclude columns
+    # the model was never trained to have nonzero variance in from the score.
+    valid_cols = (target_std > 1e-6).float()
+
     weather_ds = WeatherDataset(index=index)
     ds = WithIdentifiers(
         WeatherEvalPair(index, weather_ds, target_idx, img_size, Path(data_root), cache_root)
@@ -220,7 +410,7 @@ def run_weather_frame_scores(
 
         preds_norm = model(imgs).float()
         target_norm = (targets - target_mean) / (target_std + 1e-8)
-        resid = ((preds_norm - target_norm) ** 2).sum(dim=1)
+        resid = (((preds_norm - target_norm) ** 2) * valid_cols).sum(dim=1)
         for sid, fid, s in zip(batch["scenario_id"], timestep_ids, resid.cpu().tolist()):
             scores[(sid, int(fid))] = float(s)
     return scores

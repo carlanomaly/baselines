@@ -104,9 +104,8 @@ def main() -> None:
                              "used to build --cache-root if a cache is used")
     parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
                         help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--no-download", dest="download", action="store_false",
-                        help="do not auto-download missing dataset parts")
-    parser.set_defaults(download=True)
+    parser.add_argument("--download", action="store_true",
+                        help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -164,6 +163,11 @@ def main() -> None:
     scenario_eval = ScenarioEvaluator()
     target_mean_d = target_mean.to(device)
     target_std_d = target_std.to(device)
+    # Columns with zero variance on the training set (e.g. dust_storm, always 0
+    # in normal/train data) get target_std == 0; dividing by (std + 1e-8) then
+    # amplifies any nonzero test-time value ~1e8x, swamping the other columns'
+    # contribution to the residual. Exclude them from the anomaly score.
+    valid_cols_d = (target_std_d > 1e-6).float()
 
     with torch.no_grad():
         for batch in tqdm(loader, unit="batch"):
@@ -178,7 +182,7 @@ def main() -> None:
             target_norm = (targets - target_mean_d) / (target_std_d + 1e-8)
             # Anomaly score: normalized squared residual, summed over columns
             # (unitless — combines columns on very different raw scales).
-            resid = ((preds_norm - target_norm) ** 2).sum(dim=1)
+            resid = (((preds_norm - target_norm) ** 2) * valid_cols_d).sum(dim=1)
             timestep_eval.update(resid.cpu().tolist(), sids, fids)
 
             is_normal = ["/test/normal/" in s for s in sids]

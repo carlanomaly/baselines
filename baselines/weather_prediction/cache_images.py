@@ -50,11 +50,10 @@ def main() -> None:
     parser.add_argument("--out-root", type=str, default=str(DEFAULT_OUT))
     parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
                         help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--no-download", dest="download", action="store_false",
-                        help="do not auto-download missing dataset parts")
+    parser.add_argument("--download", action="store_true",
+                        help="download missing dataset parts into --data-root first")
     parser.add_argument("--workers", type=int, default=min(32, os.cpu_count() or 8))
     parser.add_argument("--quality", type=int, default=JPEG_QUALITY)
-    parser.set_defaults(download=True)
     args = parser.parse_args()
 
     data_root = Path(args.data_root)

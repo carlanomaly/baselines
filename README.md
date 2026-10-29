@@ -18,31 +18,34 @@ pip install -e .
 # 2. Fetch the pretrained checkpoints into baselines/<method>/checkpoints/.
 ./download_checkpoints.sh
 
-# 3. Evaluate. The dataset auto-downloads to ./data on first run.
-python baselines/rgb_segmentation/evaluate.py --gpu 0
+# 3. Evaluate. --download fetches the dataset parts the script needs into ./data.
+python baselines/rgb_segmentation/evaluate.py --gpu 0 --download
 ```
 
 Run every script from the repository root.
 
 ### Data
 
-Each script downloads the dataset parts it needs (via the dev kit's
-`ScenarioIndex(download=True)`) into the dataset root on first run, and skips
-parts already present on later runs.
+The scripts read the dataset from `--data-root`. Without `--download` they
+expect the parts they need to be there already and stop with an error naming the
+missing parts; with it, they fetch those parts first (via the dev kit). Parts
+already present, whether fetched by the dev kit or extracted by hand, are never
+downloaded again.
 
 - `--data-root PATH` — where the dataset lives / is downloaded to (default
   `./data`).
-- `--no-download` — assume the data is already present under `--data-root` and
-  skip the download (e.g. on a prepared host or shared filesystem).
+- `--download` — download missing dataset parts into `--data-root` before
+  running.
 
 ### Checkpoints
 
 `download_checkpoints.sh` fetches the published checkpoints
 (`rgb_segmentation`, `lidar_segmentation`, `frame_prediction`,
 `lidar_panoptic`) into `baselines/<method>/checkpoints/`, where `evaluate.py`
-looks for them. `multimodal` reuses the `rgb_segmentation` and
-`lidar_panoptic` checkpoints directly, no separate download. The
-`weather_prediction` baseline has no published checkpoint — train it locally.
+looks for them. `multimodal` reuses the `rgb_mask2former` and
+`frame_prediction` checkpoints directly, no separate download. The
+`rgb_mask2former`, `vjepa_prediction` and `weather_prediction` baselines have
+no published checkpoint — train them locally.
 Override the host with the `CARLANOMALY_BASE_URL` environment variable.
 
 ### Training
@@ -67,6 +70,7 @@ then correct).
 | Dir | Method | Anomaly score |
 |-----|--------|---------------|
 | `rgb_segmentation/` | DeepLabV3-ResNet50 semantic segmentation | per-pixel **MaxLogit** (`-max_c logits`) |
+| `rgb_mask2former/` | Mask2Former-Swin semantic segmentation | per-pixel **RbA** (`-Σ_k tanh f_k`) |
 | `lidar_segmentation/` | PointNet per-point segmentation (LiDAR) | per-point **MaxLogit** |
 | `frame_prediction/` | U-Net future-frame prediction | per-pixel MSE (`(pred − target)²`) |
 | `multimodal/` | late fusion of seg / point / collision / weather detectors | per-scenario quantile-then-max fusion |
@@ -76,6 +80,35 @@ then correct).
 Each baseline provides `train.py` and/or `evaluate.py` plus a `model.py`.
 `multimodal`'s point-cloud detector is `lidar_panoptic`'s Mask4Former model
 (not `lidar_segmentation`'s PointNet) — see `baselines/multimodal/detectors.py`.
+
+### `rgb_mask2former`
+
+`rgb_mask2former` pairs a [Mask2Former](https://arxiv.org/abs/2112.01527)
+semantic-segmentation model with the **RbA** ("Rejected by All",
+[Nayal et al., ICCV 2023](https://arxiv.org/abs/2211.14293)) anomaly score, a
+strong entry on the SegmentMeIfYouCan / Fishyscapes leaderboards. Mask2Former
+comes from HuggingFace `transformers`, so unlike `lidar_panoptic` there is
+nothing vendored. A few things worth knowing:
+
+- **RbA needs no outlier supervision.** It reads Mask2Former's per-query class
+  distributions as one-vs-all classifiers and calls a pixel anomalous when
+  every known class rejects it, so `train.py` is ordinary closed-set
+  segmentation — the same task `rgb_segmentation` trains DeepLabV3 on. Only the
+  inference-time score differs.
+- **Two arms.** The default scores a checkpoint trained on CarlAnomaly;
+  `--zero-shot` scores the published Cityscapes weights instead. The gap
+  between them measures the sim-to-real gap. Training in-domain matters because
+  closed-set mIoU is invariant to monotone rescaling of the logits while RbA
+  and MaxLogit are functions of logit magnitude — a good zero-shot mIoU would
+  not show that the *anomaly scores* transfer. `--zero-shot` skips closed-set
+  mIoU, since the 19 Cityscapes classes do not map onto CarlAnomaly's 29.
+- **`--score maxlogit`** applies `rgb_segmentation`'s older scoring rule to the
+  same semantic map, which separates the effect of the backbone from the effect
+  of the scoring rule.
+- HuggingFace publishes no ResNet-50 Mask2Former (the Cityscapes-semantic
+  lineup is Swin-only), so there is no strictly backbone-matched comparison
+  against DeepLabV3-ResNet50; Swin-T is the closest in scale.
+- no published checkpoint — train it locally with `train.py`.
 
 ### `lidar_panoptic`
 

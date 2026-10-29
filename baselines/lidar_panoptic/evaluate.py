@@ -222,12 +222,11 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=8)
-    parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "mask4former_carla.ckpt"))
+    parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "mask4former.pt"))
     parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
                         help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--no-download", dest="download", action="store_false",
-                        help="do not auto-download missing dataset parts")
-    parser.set_defaults(download=True)
+    parser.add_argument("--download", action="store_true",
+                        help="download missing dataset parts into --data-root first")
     parser.add_argument("--sample-stride", type=int, default=1,
                         help="evaluate every Nth frame of the test index (for a quick preview "
                              "run before committing to the full, slower evaluation)")

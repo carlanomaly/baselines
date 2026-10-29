@@ -23,7 +23,7 @@ runs/
 *.pth
 *.ckpt
 *.feather
-results.json
+results*.json
 
 # IDEs / OS
 .vscode/
