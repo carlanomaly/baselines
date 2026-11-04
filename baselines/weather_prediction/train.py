@@ -16,15 +16,15 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
+from carlanomaly.datasets.weather import WeatherDataset
+from carlanomaly.index import ScenarioIndex
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset, Subset
 from torch.utils.tensorboard import SummaryWriter
-from torchvision.io import read_image, ImageReadMode
-from torchvision.transforms.functional import resize, center_crop, normalize
+from torchvision.io import ImageReadMode, read_image
+from torchvision.transforms.functional import center_crop, normalize, resize
 from tqdm import tqdm
 
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.weather import WeatherDataset
 from baselines.weather_prediction.model import WeatherPredictor
 
 DEFAULT_DATA_ROOT = Path("./data")
@@ -36,7 +36,7 @@ TARGET_IDX = [0, 1, 2, 4, 13]
 IMG_SIZE = 224
 
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
-IMAGENET_STD  = [0.229, 0.224, 0.225]
+IMAGENET_STD = [0.229, 0.224, 0.225]
 
 
 class WeatherDatasetPair(Dataset):
@@ -75,7 +75,8 @@ class WeatherDatasetPair(Dataset):
 
         cached_path = (
             self._cache_root / rec.path.relative_to(self._data_root) / "rgb-front" / f"{frame:06d}.jpg"
-            if self._cache_root is not None else None
+            if self._cache_root is not None
+            else None
         )
         if cached_path is not None and cached_path.exists():
             img = read_image(str(cached_path), ImageReadMode.RGB).float().div_(255.0)
@@ -134,17 +135,27 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=16)
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=200)
-    parser.add_argument("--stride", type=int, default=1,
-                        help="frame stride within each scenario; must match the stride "
-                             "used to build --cache-root if a cache is used")
-    parser.add_argument("--cache-root", type=str, default=None,
-                        help="optional fast-storage cache of pre-resized 224x224 frames "
-                             "(see cache_images.py); falls back to the slow path if unset")
+    parser.add_argument(
+        "--stride",
+        type=int,
+        default=1,
+        help="frame stride within each scenario; must match the stride used to build --cache-root if a cache is used",
+    )
+    parser.add_argument(
+        "--cache-root",
+        type=str,
+        default=None,
+        help="optional fast-storage cache of pre-resized 224x224 frames "
+        "(see cache_images.py); falls back to the slow path if unset",
+    )
     parser.add_argument("--log-dir", type=str, default=str(_HERE / "runs"))
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -154,13 +165,15 @@ def main() -> None:
     data_root = Path(args.data_root)
     cache_root = Path(args.cache_root) if args.cache_root else None
     if cache_root is not None and not cache_root.exists():
-        print(f"Warning: cache root {cache_root} not found — falling back to slow path. "
-              f"Run cache_images.py first for best performance.", flush=True)
+        print(
+            f"Warning: cache root {cache_root} not found — falling back to slow path. "
+            f"Run cache_images.py first for best performance.",
+            flush=True,
+        )
         cache_root = None
 
     print("Building dataset index …", flush=True)
-    weather_ds = WeatherDataset(root=data_root, split="train", clip_len=1, stride=args.stride,
-                               download=args.download)
+    weather_ds = WeatherDataset(root=data_root, split="train", clip_len=1, stride=args.stride, download=args.download)
     index = weather_ds.index
     print(f"Total frames: {len(index)}", flush=True)
 
@@ -182,7 +195,7 @@ def main() -> None:
         persistent_workers=True,
     )
     train_loader = DataLoader(Subset(full_ds, train_items), shuffle=True, drop_last=True, **loader_kwargs)
-    val_loader   = DataLoader(Subset(full_ds, val_items),   shuffle=False, **loader_kwargs)
+    val_loader = DataLoader(Subset(full_ds, val_items), shuffle=False, **loader_kwargs)
 
     model = WeatherPredictor(n_outputs=len(TARGET_COLS)).to(device)
     model = torch.compile(model)
@@ -198,15 +211,15 @@ def main() -> None:
     global_step = 0
 
     for epoch in range(args.epochs):
-        pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{args.epochs}", unit="batch")
+        pbar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{args.epochs}", unit="batch")
         running_loss = 0.0
         for step, (imgs, targets) in enumerate(pbar):
-            imgs    = imgs.to(device, non_blocking=True)
+            imgs = imgs.to(device, non_blocking=True)
             targets = targets.to(device, non_blocking=True)
 
             with torch.amp.autocast("cuda"):
                 preds = model(imgs)
-                loss  = F.mse_loss(preds, targets)
+                loss = F.mse_loss(preds, targets)
 
             optimizer.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
@@ -251,7 +264,8 @@ def main() -> None:
                 "target_mean": target_mean.tolist(),
                 "target_std": target_std.tolist(),
             },
-            f, indent=2,
+            f,
+            indent=2,
         )
     print(f"Stats saved to {stats_path}", flush=True)
 

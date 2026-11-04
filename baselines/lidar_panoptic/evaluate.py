@@ -41,22 +41,21 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
+from carlanomaly.datasets import WithIdentifiers
+from carlanomaly.datasets.pointcloud import PointCloudDataset
+from carlanomaly.evaluator import (
+    PointEvaluator,
+    ScenarioEvaluator,
+    SensorEvaluator,
+    TimestepEvaluator,
+)
+from carlanomaly.index import ScenarioIndex
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.pointcloud import PointCloudDataset
-from carlanomaly.datasets import WithIdentifiers
-from carlanomaly.evaluator import (
-    PointEvaluator,
-    SensorEvaluator,
-    TimestepEvaluator,
-    ScenarioEvaluator,
-)
-
 from baselines.lidar_panoptic.quality_metrics import (
-    SemanticEvaluator,
     PanopticQualityEvaluator,
+    SemanticEvaluator,
     raw_tag_to_class_id,
 )
 
@@ -70,24 +69,32 @@ _VENDOR_DIR = _HERE.parents[0] / "_vendor" / "mask4former"
 # to be top-level importable packages, so we point sys.path at the vendored
 # root once here (imported first by anything that needs the model).
 sys.path.insert(0, str(_VENDOR_DIR))
-from models.res16unet import Res16UNet34C  # noqa: E402
-from models.mask4former import Mask4Former  # noqa: E402
 from datasets.collate import voxelize  # noqa: E402
+from models.mask4former import Mask4Former  # noqa: E402
+from models.res16unet import Res16UNet34C  # noqa: E402
 
 VOXEL_SIZE = 0.05  # matches mask4former/conf/data/carla.yaml
 
 # Architecture args read directly off the checkpoint's state_dict shapes; no
 # hydra config composition needed to load the model.
 BACKBONE_KWARGS = dict(
-    in_channels=2, out_channels=26,
+    in_channels=2,
+    out_channels=26,
     planes=[32, 64, 128, 256, 256, 128, 96, 96],
     layers=[2, 3, 4, 6, 2, 2, 2, 2],
-    init_dim=32, conv1_kernel_size=3, bn_momentum=0.02,
+    init_dim=32,
+    conv1_kernel_size=3,
+    bn_momentum=0.02,
 )
 MODEL_KWARGS = dict(
-    num_queries=100, num_heads=8, num_decoders=3, num_levels=4,
-    sample_sizes=[4000, 8000, 16000, 32000], mask_dim=128,
-    dim_feedforward=1024, num_labels=26,
+    num_queries=100,
+    num_heads=8,
+    num_decoders=3,
+    num_levels=4,
+    sample_sizes=[4000, 8000, 16000, 32000],
+    mask_dim=128,
+    dim_feedforward=1024,
+    num_labels=26,
 )
 
 
@@ -111,7 +118,8 @@ class EvalDataset(Dataset):
 
         pc_path = rec.path / "pointclouds" / f"{frame_id:06d}.feather"
         df = pd.read_feather(
-            pc_path, columns=["x", "y", "z", "cos_inc_angle", "object_tag", "object_id"],
+            pc_path,
+            columns=["x", "y", "z", "cos_inc_angle", "object_tag", "object_id"],
         )
         xyz = df[["x", "y", "z"]].values.astype(np.float32)
         intensity = df["cos_inc_angle"].values.astype(np.float32)[:, None]
@@ -125,9 +133,9 @@ class EvalDataset(Dataset):
         sample_c, sample_f, _, inverse_map = voxelize(xyz, wide, placeholder_labels, VOXEL_SIZE)
 
         return {
-            "coords": sample_c,                 # (M, 3) int voxel grid coords
+            "coords": sample_c,  # (M, 3) int voxel grid coords
             "raw_coordinates": sample_f[:, :4],  # (M, 4) xyz + time
-            "features": sample_f[:, 4:],         # (M, 2) intensity + distance
+            "features": sample_f[:, 4:],  # (M, 2) intensity + distance
             "inverse_map": torch.from_numpy(inverse_map.astype(np.int64)),
             "n_points": len(xyz),
             # per-point ground truth (original resolution, not voxelized), for
@@ -144,9 +152,7 @@ def eval_collate(batch: list[dict]) -> dict:
     b = batch[0]
     d = b["data"]
     coords = d["coords"]
-    batch_coords = torch.hstack(
-        [torch.zeros(len(coords), 1, dtype=coords.dtype), coords]
-    ).int()
+    batch_coords = torch.hstack([torch.zeros(len(coords), 1, dtype=coords.dtype), coords]).int()
     return {
         "batch_coords": batch_coords,
         "raw_coordinates": d["raw_coordinates"],
@@ -162,9 +168,7 @@ def eval_collate(batch: list[dict]) -> dict:
 def build_model(ckpt: dict) -> Mask4Former:
     backbone = Res16UNet34C(**BACKBONE_KWARGS)
     model = Mask4Former(backbone, **MODEL_KWARGS)
-    model.load_state_dict(
-        {k[len("model."):]: v for k, v in ckpt["state_dict"].items() if k.startswith("model.")}
-    )
+    model.load_state_dict({k[len("model.") :]: v for k, v in ckpt["state_dict"].items() if k.startswith("model.")})
     return model
 
 
@@ -181,7 +185,9 @@ def _forward(model: Mask4Former, batch: dict, device: torch.device) -> tuple[dic
 
 
 def compute_scores_and_predictions(
-    model: Mask4Former, batch: dict, device: torch.device,
+    model: Mask4Former,
+    batch: dict,
+    device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """One forward pass -> per-point (anomaly_score, semantic_class_id,
     instance_id), all at original point resolution.
@@ -200,14 +206,14 @@ def compute_scores_and_predictions(
     out, inverse_map = _forward(model, batch, device)
 
     probs = out["pred_logits"][0].softmax(-1)[:, :-1]  # (100, 26), drop no-object
-    class_conf, classes = probs.max(dim=1)              # (100,) each
-    fg_conf = out["pred_masks"][0].sigmoid()            # (num_voxels, 100)
+    class_conf, classes = probs.max(dim=1)  # (100,) each
+    fg_conf = out["pred_masks"][0].sigmoid()  # (num_voxels, 100)
     conf_per_voxel, ins_voxel = (class_conf[None, :] * fg_conf).max(dim=1)
     sem_voxel = classes[ins_voxel]
 
-    point_scores = -conf_per_voxel[inverse_map]      # (N,)
-    sem_pred = sem_voxel[inverse_map]                # (N,)
-    ins_pred = (ins_voxel + 1)[inverse_map]          # (N,)
+    point_scores = -conf_per_voxel[inverse_map]  # (N,)
+    sem_pred = sem_voxel[inverse_map]  # (N,)
+    ins_pred = (ins_voxel + 1)[inverse_map]  # (N,)
     return point_scores, sem_pred, ins_pred
 
 
@@ -223,13 +229,20 @@ def main() -> None:
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "mask4former.pt"))
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
-    parser.add_argument("--sample-stride", type=int, default=1,
-                        help="evaluate every Nth frame of the test index (for a quick preview "
-                             "run before committing to the full, slower evaluation)")
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--sample-stride",
+        type=int,
+        default=1,
+        help="evaluate every Nth frame of the test index (for a quick preview "
+        "run before committing to the full, slower evaluation)",
+    )
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -248,15 +261,13 @@ def main() -> None:
     model = model.to(device).eval()
 
     print("Building dataset index …", flush=True)
-    index = PointCloudDataset(root=args.data_root, split="test", clip_len=1, stride=1,
-                              download=args.download).index
+    index = PointCloudDataset(root=args.data_root, split="test", clip_len=1, stride=1, download=args.download).index
 
     eval_ds = WithIdentifiers(EvalDataset(index))
     if args.sample_stride > 1:
         sample_indices = list(range(0, len(eval_ds), args.sample_stride))
         eval_ds = torch.utils.data.Subset(eval_ds, sample_indices)
-        print(f"Evaluating on {len(eval_ds)} frames (every {args.sample_stride}th of "
-              f"{len(index)})", flush=True)
+        print(f"Evaluating on {len(eval_ds)} frames (every {args.sample_stride}th of {len(index)})", flush=True)
     else:
         print(f"Evaluating on {len(eval_ds)} frames", flush=True)
     loader = DataLoader(

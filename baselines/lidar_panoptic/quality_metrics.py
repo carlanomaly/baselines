@@ -36,15 +36,39 @@ instance matching, same as ground-truth instances below ``min_points``.
 
 from __future__ import annotations
 
-from typing import Dict, Tuple
-
 import numpy as np
 
 # raw CARLA object_tag -> learning id (0 = ignore: Unlabeled/Sky/Other).
-LEARNING_MAP: Dict[int, int] = {
-    0: 0, 1: 10, 2: 11, 3: 12, 4: 13, 5: 14, 6: 15, 7: 1, 8: 16, 9: 17,
-    10: 18, 11: 0, 12: 2, 13: 3, 14: 4, 15: 5, 16: 6, 17: 7, 18: 8, 19: 9,
-    20: 19, 21: 20, 22: 0, 23: 21, 24: 22, 25: 23, 26: 24, 27: 25, 28: 26,
+LEARNING_MAP: dict[int, int] = {
+    0: 0,
+    1: 10,
+    2: 11,
+    3: 12,
+    4: 13,
+    5: 14,
+    6: 15,
+    7: 1,
+    8: 16,
+    9: 17,
+    10: 18,
+    11: 0,
+    12: 2,
+    13: 3,
+    14: 4,
+    15: 5,
+    16: 6,
+    17: 7,
+    18: 8,
+    19: 9,
+    20: 19,
+    21: 20,
+    22: 0,
+    23: 21,
+    24: 22,
+    25: 23,
+    26: 24,
+    27: 25,
+    28: 26,
 }
 _LUT = np.zeros(max(LEARNING_MAP) + 1, dtype=np.int64)
 for _raw, _learning in LEARNING_MAP.items():
@@ -52,10 +76,32 @@ for _raw, _learning in LEARNING_MAP.items():
 
 # Index = Mask4Former class id (0-25).
 CLASS_NAMES = [
-    "traffic-light", "pedestrian", "rider", "car", "truck", "bus", "train",
-    "motorcycle", "bicycle", "road", "sidewalk", "building", "wall", "fence",
-    "pole", "traffic-sign", "vegetation", "terrain", "static", "dynamic",
-    "water", "road-line", "ground", "bridge", "rail-track", "guard-rail",
+    "traffic-light",
+    "pedestrian",
+    "rider",
+    "car",
+    "truck",
+    "bus",
+    "train",
+    "motorcycle",
+    "bicycle",
+    "road",
+    "sidewalk",
+    "building",
+    "wall",
+    "fence",
+    "pole",
+    "traffic-sign",
+    "vegetation",
+    "terrain",
+    "static",
+    "dynamic",
+    "water",
+    "road-line",
+    "ground",
+    "bridge",
+    "rail-track",
+    "guard-rail",
 ]
 N_CLASSES = len(CLASS_NAMES)
 STUFF_CLASS_IDS = list(range(9, N_CLASSES))  # 9-25; things are 0-8
@@ -97,7 +143,7 @@ class SemanticEvaluator:
         }
 
 
-def _match_class_instances(pred_inst: np.ndarray, gt_inst: np.ndarray) -> Tuple[int, int, int, float]:
+def _match_class_instances(pred_inst: np.ndarray, gt_inst: np.ndarray) -> tuple[int, int, int, float]:
     """``pred_inst``/``gt_inst``: per-point instance ids already masked to a
     single class (0 = not this class / no valid instance). Returns
     (tp, fp, fn, summed_iou_of_matches) for that class in this frame."""

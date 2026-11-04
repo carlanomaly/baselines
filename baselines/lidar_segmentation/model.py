@@ -12,21 +12,32 @@ import torch.nn as nn
 
 
 class PointNetSeg(nn.Module):
-
     def __init__(self, num_classes: int, input_dim: int = 3, dropout_p: float = 0.3) -> None:
         super().__init__()
 
         self.feat = nn.Sequential(
-            nn.Conv1d(input_dim, 64, 1, bias=False), nn.BatchNorm1d(64), nn.ReLU(inplace=True),
-            nn.Conv1d(64, 128, 1, bias=False), nn.BatchNorm1d(128), nn.ReLU(inplace=True),
-            nn.Conv1d(128, 1024, 1, bias=False), nn.BatchNorm1d(1024), nn.ReLU(inplace=True),
+            nn.Conv1d(input_dim, 64, 1, bias=False),
+            nn.BatchNorm1d(64),
+            nn.ReLU(inplace=True),
+            nn.Conv1d(64, 128, 1, bias=False),
+            nn.BatchNorm1d(128),
+            nn.ReLU(inplace=True),
+            nn.Conv1d(128, 1024, 1, bias=False),
+            nn.BatchNorm1d(1024),
+            nn.ReLU(inplace=True),
         )
 
         self.seg = nn.Sequential(
-            nn.Conv1d(2048, 512, 1, bias=False), nn.BatchNorm1d(512), nn.ReLU(inplace=True),
-            nn.Conv1d(512, 256, 1, bias=False), nn.BatchNorm1d(256), nn.ReLU(inplace=True),
+            nn.Conv1d(2048, 512, 1, bias=False),
+            nn.BatchNorm1d(512),
+            nn.ReLU(inplace=True),
+            nn.Conv1d(512, 256, 1, bias=False),
+            nn.BatchNorm1d(256),
+            nn.ReLU(inplace=True),
             nn.Dropout(p=dropout_p),
-            nn.Conv1d(256, 128, 1, bias=False), nn.BatchNorm1d(128), nn.ReLU(inplace=True),
+            nn.Conv1d(256, 128, 1, bias=False),
+            nn.BatchNorm1d(128),
+            nn.ReLU(inplace=True),
         )
         self.head = nn.Conv1d(128, num_classes, 1)
 
@@ -45,17 +56,17 @@ class PointNetSeg(nn.Module):
         -------
         logits : (B, N, num_classes)
         """
-        x = pts.permute(0, 2, 1)                          # (B, D, N)
-        local_feat = self.feat(x)                          # (B, 1024, N)
+        x = pts.permute(0, 2, 1)  # (B, D, N)
+        local_feat = self.feat(x)  # (B, 1024, N)
 
         if pad_mask is not None:
             local_feat_for_pool = local_feat.masked_fill(~pad_mask.unsqueeze(1), float("-inf"))
         else:
             local_feat_for_pool = local_feat
         global_feat = local_feat_for_pool.max(dim=2, keepdim=True)[0]  # (B, 1024, 1)
-        global_feat = global_feat.expand_as(local_feat)    # (B, 1024, N)
+        global_feat = global_feat.expand_as(local_feat)  # (B, 1024, N)
 
         combined = torch.cat([local_feat, global_feat], dim=1)  # (B, 2048, N)
-        out = self.seg(combined)                           # (B, 128, N)
-        logits = self.head(out)                            # (B, C, N)
-        return logits.permute(0, 2, 1)                     # (B, N, C)
+        out = self.seg(combined)  # (B, 128, N)
+        logits = self.head(out)  # (B, C, N)
+        return logits.permute(0, 2, 1)  # (B, N, C)

@@ -19,18 +19,18 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
+from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
+from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.evaluator import (
+    PixelEvaluator,
+    ScenarioEvaluator,
+    SensorEvaluator,
+    TimestepEvaluator,
+)
+from carlanomaly.index import ScenarioIndex
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.rgb import RGBDataset
-from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
-from carlanomaly.evaluator import (
-    PixelEvaluator,
-    SensorEvaluator,
-    TimestepEvaluator,
-    ScenarioEvaluator,
-)
 from baselines.frame_prediction.model import UNetFFP
 
 DEFAULT_DATA_ROOT = Path("./data")
@@ -61,7 +61,10 @@ class EvalDataset(Dataset):
         clip = self._rgb[idx]  # (T+1, 3, H, W)
 
         clip_small = F.interpolate(
-            clip, size=(TARGET_H, TARGET_W), mode="bilinear", align_corners=False,
+            clip,
+            size=(TARGET_H, TARGET_W),
+            mode="bilinear",
+            align_corners=False,
         )
         context = clip_small[: self._T].reshape(-1, TARGET_H, TARGET_W)  # (3T, H, W)
         target = clip_small[self._T]  # (3, H, W)
@@ -83,10 +86,13 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "unet_ffp.pt"))
     parser.add_argument("--reduction", type=str, default="max", choices=["max", "mean", "min"])
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -112,8 +118,9 @@ def main() -> None:
 
     clip_len = context_frames + 1
     print("Building dataset index …", flush=True)
-    rgb_ds = RGBDataset(root=args.data_root, split="test", direction="front",
-                       clip_len=clip_len, stride=1, download=args.download)
+    rgb_ds = RGBDataset(
+        root=args.data_root, split="test", direction="front", clip_len=clip_len, stride=1, download=args.download
+    )
     print(f"Evaluating on {len(rgb_ds)} clips", flush=True)
 
     eval_ds = WithIdentifiers(EvalDataset(rgb_ds, context_frames))

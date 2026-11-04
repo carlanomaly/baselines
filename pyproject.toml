@@ -9,3 +9,21 @@ include = ["baselines*"]
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["baselines/_vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RUF"]
+ignore = [
+    "B905",                      # zip(strict=) — adding it everywhere is noise or a behaviour change
+    "C408",                      # dict(k=v) is fine for kwargs bundles
+    "RUF001", "RUF002", "RUF003",  # intentional math symbols (×, −) in strings/docstrings
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["baselines"]
+known-third-party = ["carlanomaly"]
+combine-as-imports = true

@@ -24,14 +24,14 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
+from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
+from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.evaluator import ScenarioEvaluator, SensorEvaluator, TimestepEvaluator
+from carlanomaly.index import ScenarioIndex
 from torch.utils.data import DataLoader, Dataset
 from torchvision.transforms.functional import normalize
 from tqdm import tqdm
 
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.rgb import RGBDataset
-from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
-from carlanomaly.evaluator import SensorEvaluator, TimestepEvaluator, ScenarioEvaluator
 from baselines.vjepa_prediction.model import (
     DEFAULT_PRETRAINED,
     REDUCTIONS,
@@ -73,15 +73,17 @@ class ClipDataset(Dataset):
         return len(self._index)
 
     def __getitem__(self, idx: int) -> dict:
-        clip = self._rgb[idx]                                   # (T, 3, H, W) in [0,1]
-        clip = F.interpolate(clip, size=(self._size, self._size),
-                             mode="bilinear", align_corners=False)
+        clip = self._rgb[idx]  # (T, 3, H, W) in [0,1]
+        clip = F.interpolate(clip, size=(self._size, self._size), mode="bilinear", align_corners=False)
         return {"video": normalize(clip, IMAGENET_MEAN, IMAGENET_STD)}
 
 
 @torch.no_grad()
 def clip_slice_scores(
-    model, videos: torch.Tensor, context_slices: int, reduction: str,
+    model,
+    videos: torch.Tensor,
+    context_slices: int,
+    reduction: str,
 ) -> tuple[torch.Tensor, list[int]]:
     """Per-slice anomaly scores ``(n_targets, B)`` and the slice indices scored.
 
@@ -97,19 +99,30 @@ def clip_slice_scores(
 
     hidden = model(pixel_values_videos=videos, skip_predictor=True).last_hidden_state
     ctx_mask, tgt_mask, targets = slice_masks(
-        n_sl, context_slices, b, tokens_per_slice, videos.device,
+        n_sl,
+        context_slices,
+        b,
+        tokens_per_slice,
+        videos.device,
     )
     # row k*B + b of the repeat corresponds to row k*B + b of the stacked masks
-    hidden = hidden.repeat(len(targets), 1, 1)                       # (K*B, N, D)
+    hidden = hidden.repeat(len(targets), 1, 1)  # (K*B, N, D)
     predicted = model.predictor(
-        encoder_hidden_states=hidden, context_mask=[ctx_mask], target_mask=[tgt_mask],
-    ).last_hidden_state                                              # (K*B, tps, D)
+        encoder_hidden_states=hidden,
+        context_mask=[ctx_mask],
+        target_mask=[tgt_mask],
+    ).last_hidden_state  # (K*B, tps, D)
     target = hidden.gather(
-        1, tgt_mask.unsqueeze(-1).expand(-1, -1, hidden.size(-1)),
-    )                                                                # (K*B, tps, D)
+        1,
+        tgt_mask.unsqueeze(-1).expand(-1, -1, hidden.size(-1)),
+    )  # (K*B, tps, D)
 
     scores = latent_prediction_error(
-        predicted, target, n_targets=len(targets), batch_size=b, reduction=reduction,
+        predicted,
+        target,
+        n_targets=len(targets),
+        batch_size=b,
+        reduction=reduction,
     )
     return scores, targets
 
@@ -120,21 +133,28 @@ def main() -> None:
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--clip-len", type=int, default=64)
-    parser.add_argument("--clip-stride", type=int, default=32,
-                        help="frames between clip starts; < clip-len gives overlap")
-    parser.add_argument("--context-slices", type=int, default=8,
-                        help="temporal slices of context per prediction (1 slice = 2 frames)")
-    parser.add_argument("--reduction", type=str, default="mean", choices=REDUCTIONS,
-                        help="how to reduce per-token error over a slice's 256 tokens")
-    parser.add_argument("--zero-shot", action="store_true",
-                        help="use V-JEPA 2's own pretrained predictor; no checkpoint needed")
+    parser.add_argument(
+        "--clip-stride", type=int, default=32, help="frames between clip starts; < clip-len gives overlap"
+    )
+    parser.add_argument(
+        "--context-slices", type=int, default=8, help="temporal slices of context per prediction (1 slice = 2 frames)"
+    )
+    parser.add_argument(
+        "--reduction",
+        type=str,
+        default="mean",
+        choices=REDUCTIONS,
+        help="how to reduce per-token error over a slice's 256 tokens",
+    )
+    parser.add_argument(
+        "--zero-shot", action="store_true", help="use V-JEPA 2's own pretrained predictor; no checkpoint needed"
+    )
     parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "vjepa2_predictor.pt"))
     parser.add_argument("--pretrained", type=str, default=DEFAULT_PRETRAINED)
     parser.add_argument("--limit", type=int, default=None, help="first N clips (smoke test)")
     parser.add_argument("--out-suffix", type=str, default="")
     parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT))
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -151,8 +171,7 @@ def main() -> None:
         ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         pretrained = ckpt.get("pretrained", pretrained)
 
-    print(f"Loading {pretrained}"
-          f"{' (zero-shot predictor)' if args.zero_shot else ''}", flush=True)
+    print(f"Loading {pretrained}{' (zero-shot predictor)' if args.zero_shot else ''}", flush=True)
     model = build_model(pretrained)
     if not args.zero_shot:
         state = {k.removeprefix("_orig_mod."): v for k, v in ckpt["model_state_dict"].items()}
@@ -162,17 +181,26 @@ def main() -> None:
 
     size = model.config.crop_size
     print("Building dataset index …", flush=True)
-    rgb_ds = RGBDataset(root=args.data_root, split="test", direction="front",
-                        clip_len=args.clip_len, stride=args.clip_stride,
-                        download=args.download)
+    rgb_ds = RGBDataset(
+        root=args.data_root,
+        split="test",
+        direction="front",
+        clip_len=args.clip_len,
+        stride=args.clip_stride,
+        download=args.download,
+    )
     eval_ds = WithIdentifiers(ClipDataset(rgb_ds, size))
     if args.limit is not None:
         eval_ds = torch.utils.data.Subset(eval_ds, range(min(args.limit, len(eval_ds))))
     print(f"Evaluating on {len(eval_ds)} clips of {args.clip_len} frames", flush=True)
 
     loader = DataLoader(
-        eval_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers,
-        pin_memory=True, collate_fn=carlanomaly_collate_fn,
+        eval_ds,
+        batch_size=args.batch_size,
+        shuffle=False,
+        num_workers=args.num_workers,
+        pin_memory=True,
+        collate_fn=carlanomaly_collate_fn,
         prefetch_factor=2 if args.num_workers > 0 else None,
         persistent_workers=args.num_workers > 0,
     )
@@ -188,9 +216,12 @@ def main() -> None:
 
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
             scores, targets = clip_slice_scores(
-                model, videos, args.context_slices, args.reduction,
+                model,
+                videos,
+                args.context_slices,
+                args.reduction,
             )
-        scores = scores.float().cpu()                       # (n_targets, B)
+        scores = scores.float().cpu()  # (n_targets, B)
 
         tubelet = model.config.tubelet_size
         for j, k in enumerate(targets):
@@ -227,13 +258,12 @@ def main() -> None:
             "n_clips": len(eval_ds),
             "n_timesteps_scored": len(frame_scores),
             "note": "no pixel tier: anomalies are sub-token for V-JEPA 2 "
-                    "(~8040 px/token vs 600-4450 px median anomaly)",
+            "(~8040 px/token vs 600-4450 px median anomaly)",
         },
     }
 
     print("\n" + "=" * 60)
-    print(f"V-JEPA 2 Latent-Prediction-Error Results"
-          f"{' — zero-shot' if args.zero_shot else ''}")
+    print(f"V-JEPA 2 Latent-Prediction-Error Results{' — zero-shot' if args.zero_shot else ''}")
     print("=" * 60)
     pprint.pprint(results, width=80)
 

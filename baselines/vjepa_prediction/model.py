@@ -97,14 +97,15 @@ def slice_masks(
         raise ValueError("context_slices must be >= 1")
     if n_slices <= context_slices:
         raise ValueError(
-            f"clip too short: {n_slices} slices with context_slices={context_slices} "
-            f"leaves nothing to predict"
+            f"clip too short: {n_slices} slices with context_slices={context_slices} leaves nothing to predict"
         )
 
     ctx_rows, tgt_rows, targets = [], [], []
     for k in range(context_slices, n_slices):
         ctx = torch.arange(
-            (k - context_slices) * tokens_per_slice, k * tokens_per_slice, device=device,
+            (k - context_slices) * tokens_per_slice,
+            k * tokens_per_slice,
+            device=device,
         )
         tgt = torch.arange(k * tokens_per_slice, (k + 1) * tokens_per_slice, device=device)
         ctx_rows.append(ctx.unsqueeze(0).expand(batch_size, -1))
@@ -115,7 +116,10 @@ def slice_masks(
 
 
 def latent_prediction_error(
-    predicted: torch.Tensor, target: torch.Tensor, n_targets: int, batch_size: int,
+    predicted: torch.Tensor,
+    target: torch.Tensor,
+    n_targets: int,
+    batch_size: int,
     reduction: str = "mean",
 ) -> torch.Tensor:
     """Per-slice anomaly score ``(n_targets, B)``; higher = less predictable.

@@ -1,5 +1,6 @@
 # Python
 __pycache__/
+.ruff_cache/
 *.py[cod]
 *.egg-info/
 build/
@@ -30,3 +31,6 @@ results*.json
 .idea/
 *.swp
 .DS_Store
+
+# Claude Code
+CLAUDE.md

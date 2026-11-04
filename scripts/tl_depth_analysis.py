@@ -10,6 +10,7 @@ import random
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -18,11 +19,10 @@ from PIL import Image
 from scipy.stats import gaussian_kde, mannwhitneyu
 from tqdm import tqdm
 
+DATA_ROOT = Path("./carlanomaly")
+OUT_DIR = DATA_ROOT / "baselines" / "rgb_segmentation"
 
-DATA_ROOT  = Path("./carlanomaly")
-OUT_DIR    = DATA_ROOT / "baselines" / "rgb_segmentation"
-
-TL_CLASS   = 7
+TL_CLASS = 7
 POLE_CLASS = 6
 TL_CLASSES = {TL_CLASS, POLE_CLASS}
 
@@ -62,7 +62,7 @@ def collect_frames(data_root: Path, n_per_type: int = 15, seed: int = 42):
 
     def scan_anomaly(sc_dir, sc_type):
         mask_dir = sc_dir / "anomaly-front"
-        rgb_dir  = sc_dir / "rgb-front"
+        rgb_dir = sc_dir / "rgb-front"
         if not mask_dir.exists() or not rgb_dir.exists():
             return
         all_fids = [int(p.stem) for p in sorted(rgb_dir.glob("*.jpg"))]
@@ -80,8 +80,7 @@ def collect_frames(data_root: Path, n_per_type: int = 15, seed: int = 42):
 
     normal_root = data_root / "test" / "normal"
     normal_scenarios = [
-        sc for town in sorted(normal_root.iterdir()) if town.is_dir()
-        for sc in sorted(town.iterdir()) if sc.is_dir()
+        sc for town in sorted(normal_root.iterdir()) if town.is_dir() for sc in sorted(town.iterdir()) if sc.is_dir()
     ]
     for sc in rng.sample(normal_scenarios, min(15, len(normal_scenarios))):
         scan_normal(sc)
@@ -109,15 +108,15 @@ def main():
     skipped_no_tl = 0
 
     for sc_dir, fid, sc_type in tqdm(frames, desc="Extracting depth"):
-        seg_path   = sc_dir / "segmentation-front" / f"{fid:06d}.png"
-        depth_path = sc_dir / "depth-front"         / f"{fid:06d}.png"
-        mask_path  = sc_dir / "anomaly-front"       / f"{fid:06d}.png"
+        seg_path = sc_dir / "segmentation-front" / f"{fid:06d}.png"
+        depth_path = sc_dir / "depth-front" / f"{fid:06d}.png"
+        mask_path = sc_dir / "anomaly-front" / f"{fid:06d}.png"
 
         if not seg_path.exists() or not depth_path.exists():
             skipped_no_depth += 1
             continue
 
-        seg   = load_seg(seg_path)
+        seg = load_seg(seg_path)
         depth = load_depth(depth_path)
         tl_mask = np.isin(seg, list(TL_CLASSES))
 
@@ -130,20 +129,22 @@ def main():
             anomaly_arr = np.zeros(seg.shape, dtype=bool)
 
         # per-pixel depth at TL/Pole positions
-        depths   = depth[tl_mask]
-        is_anom  = anomaly_arr[tl_mask]
+        depths = depth[tl_mask]
+        is_anom = anomaly_arr[tl_mask]
 
         # also record mean depth of the TL region for this frame
-        rows.append({
-            "scenario_id":   str(sc_dir),
-            "frame_id":      fid,
-            "scenario_type": sc_type,
-            "mean_tl_depth": float(depths.mean()),
-            "mean_anom_depth": float(depths[is_anom].mean()) if is_anom.any() else np.nan,
-            "n_tl_pixels":   int(tl_mask.sum()),
-            "n_anom_pixels": int(is_anom.sum()),
-            "has_anomaly":   bool(is_anom.any()),
-        })
+        rows.append(
+            {
+                "scenario_id": str(sc_dir),
+                "frame_id": fid,
+                "scenario_type": sc_type,
+                "mean_tl_depth": float(depths.mean()),
+                "mean_anom_depth": float(depths[is_anom].mean()) if is_anom.any() else np.nan,
+                "n_tl_pixels": int(tl_mask.sum()),
+                "n_anom_pixels": int(is_anom.sum()),
+                "has_anomaly": bool(is_anom.any()),
+            }
+        )
 
     print(f"Skipped (no depth map): {skipped_no_depth}")
     print(f"Skipped (no TL pixels): {skipped_no_tl}")
@@ -154,9 +155,9 @@ def main():
     print(df.groupby(["scenario_type", "has_anomaly"])["mean_tl_depth"].describe().to_string())
 
     # ── separate anomaly frames from normal frames ───────────────────────────
-    normal_depths  = df[df.scenario_type == "normal"]["mean_tl_depth"].dropna()
+    normal_depths = df[df.scenario_type == "normal"]["mean_tl_depth"].dropna()
     anom_neg_depths = df[(df.scenario_type != "normal") & (~df.has_anomaly)]["mean_tl_depth"].dropna()
-    anom_pos_depths = df[(df.scenario_type != "normal") &   df.has_anomaly]["mean_anom_depth"].dropna()
+    anom_pos_depths = df[(df.scenario_type != "normal") & df.has_anomaly]["mean_anom_depth"].dropna()
 
     print(f"\nNormal frames:              n={len(normal_depths)}, mean depth={normal_depths.mean():.4f}")
     print(f"Anomaly frames (neg TL px): n={len(anom_neg_depths)}, mean depth={anom_neg_depths.mean():.4f}")
@@ -164,7 +165,7 @@ def main():
 
     # Mann-Whitney U test: do anomalous frames have closer TLs than non-anomalous frames?
     # Use mean_tl_depth (all TL pixels) for both groups, within anomaly scenarios
-    anom_tl_depths_pos = df[(df.scenario_type != "normal") &  df.has_anomaly]["mean_tl_depth"].dropna()
+    anom_tl_depths_pos = df[(df.scenario_type != "normal") & df.has_anomaly]["mean_tl_depth"].dropna()
     anom_tl_depths_neg = df[(df.scenario_type != "normal") & ~df.has_anomaly]["mean_tl_depth"].dropna()
     if len(anom_tl_depths_pos) > 1 and len(anom_tl_depths_neg) > 1:
         stat, p = mannwhitneyu(anom_tl_depths_pos, anom_tl_depths_neg, alternative="less")
@@ -198,7 +199,7 @@ def main():
     # Right: box plot per scenario type
     ax = axes[1]
     plot_data = {}
-    for atype in ["normal"] + sorted(TL_ANOMALY_TYPES):
+    for atype in ["normal", *sorted(TL_ANOMALY_TYPES)]:
         sub = df[df.scenario_type == atype]
         pos = sub[sub.has_anomaly]["mean_anom_depth"].dropna()
         neg = sub[~sub.has_anomaly]["mean_tl_depth"].dropna()
@@ -208,7 +209,7 @@ def main():
             plot_data[f"{atype}\n(ANOM)"] = pos.values
 
     labels = list(plot_data.keys())
-    data   = list(plot_data.values())
+    data = list(plot_data.values())
     bp = ax.boxplot(data, tick_labels=labels, patch_artist=True, widths=0.6)
     colors = []
     for lbl in labels:

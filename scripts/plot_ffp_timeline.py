@@ -10,6 +10,7 @@ import argparse
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -82,13 +83,21 @@ def main() -> None:
     # Legend
     import matplotlib.patches as mpatches
     from matplotlib.lines import Line2D
+
     handles = [
         Line2D([0], [0], color="#1f77b4", linewidth=1.5, label="Outlier score"),
         mpatches.Patch(color="#d62728", alpha=0.35, label="Ground-truth anomaly"),
     ]
-    ax.legend(handles=handles, fontsize=9, frameon=False,
-              loc="lower center", bbox_to_anchor=(0.5, 1.02),
-              bbox_transform=ax.transAxes, ncol=2, borderaxespad=0)
+    ax.legend(
+        handles=handles,
+        fontsize=9,
+        frameon=False,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.02),
+        bbox_transform=ax.transAxes,
+        ncol=2,
+        borderaxespad=0,
+    )
 
     fig.tight_layout()
     out_path = Path(args.out)

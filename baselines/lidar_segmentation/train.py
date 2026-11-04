@@ -18,12 +18,12 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
+from carlanomaly.datasets.pointcloud import PointCloudDataset
+from carlanomaly.index import ScenarioIndex
 from torch.utils.data import DataLoader, Dataset, Subset
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.pointcloud import PointCloudDataset
 from baselines.lidar_segmentation.model import PointNetSeg
 
 DEFAULT_DATA_ROOT = Path("./data")
@@ -35,6 +35,7 @@ CHECKPOINT_DIR = _HERE / "checkpoints"
 
 
 # ─── augmentations ────────────────────────────────────────────────
+
 
 def rand_rotate_z(pts: np.ndarray) -> np.ndarray:
     theta = np.random.uniform(0, 2 * math.pi)
@@ -59,6 +60,7 @@ def augment(pts: np.ndarray) -> np.ndarray:
 
 
 # ─── dataset ──────────────────────────────────────────────────────
+
 
 class PointCloudTrainDataset(Dataset):
     """Wraps PointCloudDataset with subsampling and class remapping."""
@@ -94,7 +96,7 @@ class PointCloudTrainDataset(Dataset):
         labels = self._lut[raw_tags]
 
         N = len(pts)
-        sel = np.random.choice(N, self._num_points, replace=(N < self._num_points))
+        sel = np.random.choice(N, self._num_points, replace=(self._num_points > N))
         pts = pts[sel]
         labels = labels[sel]
 
@@ -145,10 +147,12 @@ def build_model(num_classes: int) -> PointNetSeg:
     return PointNetSeg(num_classes, input_dim=3)
 
 
-def _confusion_matrix(pred: torch.Tensor, target: torch.Tensor, num_classes: int, ignore_index: int = 0) -> torch.Tensor:
+def _confusion_matrix(
+    pred: torch.Tensor, target: torch.Tensor, num_classes: int, ignore_index: int = 0
+) -> torch.Tensor:
     mask = target != ignore_index
     idx = num_classes * target[mask] + pred[mask]
-    return torch.bincount(idx, minlength=num_classes ** 2).reshape(num_classes, num_classes)
+    return torch.bincount(idx, minlength=num_classes**2).reshape(num_classes, num_classes)
 
 
 def _split_by_scenario(index: ScenarioIndex, val_fraction: float, seed: int = 42) -> tuple[list[int], list[int]]:
@@ -162,8 +166,14 @@ def _split_by_scenario(index: ScenarioIndex, val_fraction: float, seed: int = 42
 
 
 @torch.no_grad()
-def validate(model: torch.nn.Module, val_loader: DataLoader, device: torch.device, num_classes: int,
-             writer: torch.utils.tensorboard.SummaryWriter | None = None, global_step: int = 0) -> dict[str, float]:
+def validate(
+    model: torch.nn.Module,
+    val_loader: DataLoader,
+    device: torch.device,
+    num_classes: int,
+    writer: torch.utils.tensorboard.SummaryWriter | None = None,
+    global_step: int = 0,
+) -> dict[str, float]:
     model.eval()
     total_loss = 0.0
     conf = torch.zeros(num_classes, num_classes, dtype=torch.long)
@@ -178,8 +188,8 @@ def validate(model: torch.nn.Module, val_loader: DataLoader, device: torch.devic
 
         logits = model(pts, pad_mask=mask)  # (B, N_max, C)
 
-        logits_real = logits[mask]   # (total_real, C)
-        labels_real = labels[mask]   # (total_real,)
+        logits_real = logits[mask]  # (total_real, C)
+        labels_real = labels[mask]  # (total_real,)
 
         loss = F.cross_entropy(logits_real, labels_real, ignore_index=0)
         total_loss += loss.item()
@@ -224,10 +234,13 @@ def main() -> None:
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=500)
     parser.add_argument("--log-dir", type=str, default=str(_HERE / "runs"))
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -240,8 +253,7 @@ def main() -> None:
     print(f"Class map: {len(class_map)} original IDs → {num_classes} contiguous classes", flush=True)
 
     print("Building dataset index …", flush=True)
-    pc_ds = PointCloudDataset(root=args.data_root, split="train", clip_len=1, stride=1,
-                              download=args.download)
+    pc_ds = PointCloudDataset(root=args.data_root, split="train", clip_len=1, stride=1, download=args.download)
     index = pc_ds.index
 
     train_items, val_items = _split_by_scenario(index, args.val_fraction)
@@ -281,7 +293,7 @@ def main() -> None:
     global_step = 0
 
     for epoch in range(args.epochs):
-        pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{args.epochs}", unit="batch")
+        pbar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{args.epochs}", unit="batch")
         running_loss = 0.0
         for step, (pts, targets) in enumerate(pbar):
             pts = pts.to(device, non_blocking=True)
@@ -310,19 +322,25 @@ def main() -> None:
                 metrics = validate(model, val_loader, device, num_classes, writer, global_step)
                 for k, v in metrics.items():
                     writer.add_scalar(f"val/{k}", v, global_step)
-                tqdm.write(f"  [step {global_step}] val loss={metrics['loss']:.4f} OA={metrics['oa']:.4f} mIoU={metrics['miou']:.4f}")
+                tqdm.write(
+                    f"  [step {global_step}] val loss={metrics['loss']:.4f} OA={metrics['oa']:.4f}"
+                    f" mIoU={metrics['miou']:.4f}"
+                )
 
     writer.close()
 
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
     ckpt_path = CHECKPOINT_DIR / "pointnet_seg.pt"
     raw_model = model._orig_mod if hasattr(model, "_orig_mod") else model
-    torch.save({
-        "model_state_dict": raw_model.state_dict(),
-        "num_classes": num_classes,
-        "class_map": class_map,
-        "num_points": args.num_points,
-    }, ckpt_path)
+    torch.save(
+        {
+            "model_state_dict": raw_model.state_dict(),
+            "num_classes": num_classes,
+            "class_map": class_map,
+            "num_points": args.num_points,
+        },
+        ckpt_path,
+    )
     print(f"Checkpoint saved to {ckpt_path}", flush=True)
 
 

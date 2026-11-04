@@ -41,6 +41,7 @@ import argparse
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -54,15 +55,15 @@ BASELINES_ROOT = _HERE.parent / "baselines"
 # CVD-safe order; V-JEPA2's two reductions share one hue (composite-encoded by
 # linestyle) rather than spending a 9th hue slot.
 METHODS = [
-    ("DeepLabV3 (MaxLogit)",         "rgb_segmentation/scores_timestep.feather",                 "#2a78d6", "-"),
-    ("Mask2Former (RbA)",            "rgb_mask2former/scores_timestep_swinl_full_rba.feather",   "#eb6834", "-"),
-    ("FFP (U-Net)",                  "frame_prediction/scores_timestep.feather",                 "#1baf7a", "-"),
-    ("V-JEPA2 (mean)",               "vjepa_prediction/scores_timestep_indomain_mean.feather",   "#eda100", "-"),
-    ("V-JEPA2 (max)",                "vjepa_prediction/scores_timestep_indomain_max.feather",    "#eda100", "--"),
-    ("LiDAR Segmentation",           "lidar_segmentation/scores_timestep.feather",               "#e87ba4", "-"),
-    ("LiDAR Panoptic (Mask4Former)", "lidar_panoptic/scores_timestep.feather",                   "#008300", "-"),
-    ("Weather Prediction",           "weather_prediction/scores_timestep.feather",               "#4a3aa7", "-"),
-    ("Multimodal (fused)",           "multimodal/scores_timestep.feather",                       "#e34948", "-"),
+    ("DeepLabV3 (MaxLogit)", "rgb_segmentation/scores_timestep.feather", "#2a78d6", "-"),
+    ("Mask2Former (RbA)", "rgb_mask2former/scores_timestep_swinl_full_rba.feather", "#eb6834", "-"),
+    ("FFP (U-Net)", "frame_prediction/scores_timestep.feather", "#1baf7a", "-"),
+    ("V-JEPA2 (mean)", "vjepa_prediction/scores_timestep_indomain_mean.feather", "#eda100", "-"),
+    ("V-JEPA2 (max)", "vjepa_prediction/scores_timestep_indomain_max.feather", "#eda100", "--"),
+    ("LiDAR Segmentation", "lidar_segmentation/scores_timestep.feather", "#e87ba4", "-"),
+    ("LiDAR Panoptic (Mask4Former)", "lidar_panoptic/scores_timestep.feather", "#008300", "-"),
+    ("Weather Prediction", "weather_prediction/scores_timestep.feather", "#4a3aa7", "-"),
+    ("Multimodal (fused)", "multimodal/scores_timestep.feather", "#e34948", "-"),
 ]
 
 #: Swept target FPRs (log-spaced, 0.05%-30%) -- dense enough for a smooth curve.
@@ -95,7 +96,7 @@ def delay_curve(df: pd.DataFrame) -> pd.DataFrame:
     # Precompute once: for every anomalous scenario, the onset tick and the
     # (tick, score) arrays for everything from onset to the scenario's end.
     episodes = []  # list of (t_onset, ticks_after_onset, scores_after_onset)
-    for sid, g in df.groupby("scenario_id", sort=False):
+    for _sid, g in df.groupby("scenario_id", sort=False):
         if not g["label"].any():
             continue
         g = g.sort_values("timestep_id")
@@ -112,14 +113,16 @@ def delay_curve(df: pd.DataFrame) -> pd.DataFrame:
             if len(hits):
                 delays[i] = (hits.min() - t_onset) / FPS * 1000
         detected = ~np.isnan(delays)
-        rows.append({
-            "target_fpr": target_fpr,
-            "threshold": theta,
-            "n_scenarios": len(episodes),
-            "detected_pct": 100 * detected.mean(),
-            "median_delay_ms": np.median(delays[detected]) if detected.any() else np.nan,
-            "p90_delay_ms": np.quantile(delays[detected], 0.9) if detected.any() else np.nan,
-        })
+        rows.append(
+            {
+                "target_fpr": target_fpr,
+                "threshold": theta,
+                "n_scenarios": len(episodes),
+                "detected_pct": 100 * detected.mean(),
+                "median_delay_ms": np.median(delays[detected]) if detected.any() else np.nan,
+                "p90_delay_ms": np.quantile(delays[detected], 0.9) if detected.any() else np.nan,
+            }
+        )
     return pd.DataFrame(rows)
 
 
@@ -130,15 +133,14 @@ def main() -> None:
     args = parser.parse_args()
 
     all_curves = []
-    for label, rel_path, color, ls in METHODS:
+    for label, rel_path, _color, _ls in METHODS:
         path = BASELINES_ROOT / rel_path
         if not path.exists():
             print(f"  SKIP {label}: {path} not found")
             continue
         df = pd.read_feather(path)
         n_scenarios_total = df.loc[df["label"], "scenario_id"].nunique()
-        print(f"Computing curve for {label} ({n_scenarios_total} anomalous scenarios, "
-              f"{len(df)} scored timesteps) …")
+        print(f"Computing curve for {label} ({n_scenarios_total} anomalous scenarios, {len(df)} scored timesteps) …")
         curve = delay_curve(df)
         curve.insert(0, "method", label)
         all_curves.append(curve)
@@ -153,12 +155,14 @@ def main() -> None:
     # more false alarms tolerated) rather than as a third axis. The good
     # corner is top-right (fast AND thorough); x is inverted so it reads
     # left (slow) -> right (fast), matching that convention.
-    plt.rcParams.update({
-        "font.family": "serif",
-        "font.size": 9,
-        "axes.linewidth": 0.6,
-        "legend.frameon": False,
-    })
+    plt.rcParams.update(
+        {
+            "font.family": "serif",
+            "font.size": 9,
+            "axes.linewidth": 0.6,
+            "legend.frameon": False,
+        }
+    )
     fig, ax = plt.subplots(1, 1, figsize=(4.4, 3.4))
 
     # Excluded from the plot only -- the CSV above still has all methods.
@@ -167,7 +171,7 @@ def main() -> None:
     ms_min, ms_max = 2.0, 7.0  # marker size range across the swept FPR
     fpr_lo, fpr_hi = np.log(TARGET_FPRS.min()), np.log(TARGET_FPRS.max())
 
-    for label, rel_path, color, ls in METHODS:
+    for label, _rel_path, color, ls in METHODS:
         if label in PLOT_EXCLUDE:
             continue
         sub = result[result["method"] == label].dropna(subset=["median_delay_ms"])
@@ -180,11 +184,8 @@ def main() -> None:
         x = sub["median_delay_ms"].to_numpy() / 1000
         y = sub["detected_pct"].to_numpy()
         ax.plot(x, y, color=color, ls=ls, lw=1.1, zorder=2)
-        sizes = ms_min + (ms_max - ms_min) * (
-            (np.log(sub["target_fpr"]) - fpr_lo) / (fpr_hi - fpr_lo)
-        )
-        ax.scatter(x, y, s=sizes ** 1.7, color=color, zorder=3,
-                   label=label, edgecolors="white", linewidths=0.3)
+        sizes = ms_min + (ms_max - ms_min) * ((np.log(sub["target_fpr"]) - fpr_lo) / (fpr_hi - fpr_lo))
+        ax.scatter(x, y, s=sizes**1.7, color=color, zorder=3, label=label, edgecolors="white", linewidths=0.3)
 
     ax.invert_xaxis()
     ax.set_xlabel("median delay (s) — slower ← → faster")
@@ -196,23 +197,35 @@ def main() -> None:
     # Marker-size legend for the FPR encoding (small inset, top-left where
     # the curves don't reach -- that corner is the "slow and unreliable" one).
     for fpr_pct, y0 in [(0.05, 0.94), (5.0, 0.82), (30.0, 0.68)]:
-        s = ms_min + (ms_max - ms_min) * (
-            (np.log(fpr_pct / 100) - fpr_lo) / (fpr_hi - fpr_lo)
+        s = ms_min + (ms_max - ms_min) * ((np.log(fpr_pct / 100) - fpr_lo) / (fpr_hi - fpr_lo))
+        ax.scatter(
+            [0.04],
+            [y0],
+            s=s**1.7,
+            color="0.5",
+            transform=ax.transAxes,
+            clip_on=False,
+            edgecolors="white",
+            linewidths=0.3,
         )
-        ax.scatter([0.04], [y0], s=s ** 1.7, color="0.5", transform=ax.transAxes,
-                   clip_on=False, edgecolors="white", linewidths=0.3)
-        ax.text(0.09, y0, f"{fpr_pct:g}% FPR", transform=ax.transAxes,
-               fontsize=6.5, va="center", color="0.4")
+        ax.text(0.09, y0, f"{fpr_pct:g}% FPR", transform=ax.transAxes, fontsize=6.5, va="center", color="0.4")
 
     fig.tight_layout()
     handles, labels_ = ax.get_legend_handles_labels()
-    legend = fig.legend(handles, labels_, loc="upper center", bbox_to_anchor=(0.5, 0.0),
-                        ncol=2, columnspacing=1.0, handlelength=1.5, fontsize=7.5,
-                        markerscale=0.6)
+    legend = fig.legend(
+        handles,
+        labels_,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.0),
+        ncol=2,
+        columnspacing=1.0,
+        handlelength=1.5,
+        fontsize=7.5,
+        markerscale=0.6,
+    )
 
     fig.savefig(args.out_plot, dpi=300, bbox_inches="tight", bbox_extra_artists=(legend,))
-    fig.savefig(str(args.out_plot).replace(".pdf", ".png"), dpi=300, bbox_inches="tight",
-                bbox_extra_artists=(legend,))
+    fig.savefig(str(args.out_plot).replace(".pdf", ".png"), dpi=300, bbox_inches="tight", bbox_extra_artists=(legend,))
     print(f"Saved plot to {args.out_plot} (+ .png)")
 
 

@@ -29,7 +29,6 @@ class _ConvBlock(nn.Module):
 
 
 class UNetFFP(nn.Module):
-
     def __init__(self, context_frames: int = 4) -> None:
         super().__init__()
         in_ch = 3 * context_frames

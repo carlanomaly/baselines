@@ -26,14 +26,14 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
+from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.datasets.segmentation import SegmentationDataset
+from carlanomaly.index import ScenarioIndex
 from torch.utils.data import DataLoader, Dataset, Subset
 from torch.utils.tensorboard import SummaryWriter
 from torchvision.transforms.functional import normalize
 from tqdm import tqdm
 
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.rgb import RGBDataset
-from carlanomaly.datasets.segmentation import SegmentationDataset
 from baselines.rgb_mask2former.model import DEFAULT_PRETRAINED, build_model, semantic_map
 
 DEFAULT_DATA_ROOT = Path("./data")
@@ -70,16 +70,24 @@ class SegTrainDataset(Dataset):
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
         rgb = self._rgb[idx].squeeze(0)
         rgb = F.interpolate(
-            rgb.unsqueeze(0), size=(TARGET_H, TARGET_W),
-            mode="bilinear", align_corners=False,
+            rgb.unsqueeze(0),
+            size=(TARGET_H, TARGET_W),
+            mode="bilinear",
+            align_corners=False,
         ).squeeze(0)
         rgb = normalize(rgb, IMAGENET_MEAN, IMAGENET_STD)
 
         semantic = self._seg[idx]["semantic"].squeeze(0)
-        semantic = F.interpolate(
-            semantic.float().unsqueeze(0).unsqueeze(0),
-            size=(TARGET_H, TARGET_W), mode="nearest",
-        ).squeeze(0).squeeze(0).long()
+        semantic = (
+            F.interpolate(
+                semantic.float().unsqueeze(0).unsqueeze(0),
+                size=(TARGET_H, TARGET_W),
+                mode="nearest",
+            )
+            .squeeze(0)
+            .squeeze(0)
+            .long()
+        )
         return rgb, self._map_tensor[semantic]
 
 
@@ -114,11 +122,12 @@ def mask2former_collate(batch: list[tuple[torch.Tensor, torch.Tensor]]) -> dict:
     }
 
 
-def _confusion_matrix(pred: torch.Tensor, target: torch.Tensor, num_classes: int,
-                      ignore_index: int = IGNORE_INDEX) -> torch.Tensor:
+def _confusion_matrix(
+    pred: torch.Tensor, target: torch.Tensor, num_classes: int, ignore_index: int = IGNORE_INDEX
+) -> torch.Tensor:
     mask = target != ignore_index
     idx = num_classes * target[mask] + pred[mask]
-    return torch.bincount(idx, minlength=num_classes ** 2).reshape(num_classes, num_classes)
+    return torch.bincount(idx, minlength=num_classes**2).reshape(num_classes, num_classes)
 
 
 def _split_by_scenario(index: ScenarioIndex, val_fraction: float, seed: int = 42) -> tuple[list[int], list[int]]:
@@ -138,8 +147,9 @@ def _split_by_scenario(index: ScenarioIndex, val_fraction: float, seed: int = 42
 
 
 @torch.no_grad()
-def validate(model, val_loader: DataLoader, device: torch.device, num_classes: int,
-             max_batches: int | None = None) -> dict[str, float]:
+def validate(
+    model, val_loader: DataLoader, device: torch.device, num_classes: int, max_batches: int | None = None
+) -> dict[str, float]:
     """Validate, optionally on only the first ``max_batches`` batches.
 
     The val split scales with ``--stride``: at stride 1 it is ~15k frames, so an
@@ -167,7 +177,9 @@ def validate(model, val_loader: DataLoader, device: torch.device, num_classes: i
         out.masks_queries_logits = out.masks_queries_logits.float()
         pred = semantic_map(out, (TARGET_H, TARGET_W)).argmax(dim=1)
         conf += _confusion_matrix(
-            pred.reshape(-1), batch["semantic"].to(device).reshape(-1), num_classes,
+            pred.reshape(-1),
+            batch["semantic"].to(device).reshape(-1),
+            num_classes,
         )
 
     model.train()
@@ -186,28 +198,38 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=1e-4)
-    parser.add_argument("--backbone-lr-mult", type=float, default=0.1,
-                        help="Mask2Former's standard recipe trains the backbone slower")
+    parser.add_argument(
+        "--backbone-lr-mult", type=float, default=0.1, help="Mask2Former's standard recipe trains the backbone slower"
+    )
     parser.add_argument("--weight-decay", type=float, default=0.05)
-    parser.add_argument("--stride", type=int, default=10,
-                        help="frame stride within each scenario; ~3000 frames per scenario "
-                             "are heavily redundant temporally, so the default keeps 1 in 10")
+    parser.add_argument(
+        "--stride",
+        type=int,
+        default=10,
+        help="frame stride within each scenario; ~3000 frames per scenario "
+        "are heavily redundant temporally, so the default keeps 1 in 10",
+    )
     parser.add_argument("--pretrained", type=str, default=DEFAULT_PRETRAINED)
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=6)
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=500)
-    parser.add_argument("--val-max-batches", type=int, default=None,
-                        help="cap validation to N batches; the val split grows with "
-                             "--stride and is ~15k frames at stride 1")
-    parser.add_argument("--max-steps", type=int, default=None,
-                        help="stop early after N optimizer steps (smoke test)")
+    parser.add_argument(
+        "--val-max-batches",
+        type=int,
+        default=None,
+        help="cap validation to N batches; the val split grows with --stride and is ~15k frames at stride 1",
+    )
+    parser.add_argument("--max-steps", type=int, default=None, help="stop early after N optimizer steps (smoke test)")
     parser.add_argument("--checkpoint-name", type=str, default="mask2former_swin_b.pt")
     parser.add_argument("--log-dir", type=str, default=str(_HERE / "runs"))
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -220,19 +242,22 @@ def main() -> None:
     print(f"Class map: {len(class_map)} original IDs → {num_classes} contiguous classes", flush=True)
 
     print("Building dataset index …", flush=True)
-    rgb_ds = RGBDataset(root=args.data_root, split="train", direction="front",
-                        clip_len=1, stride=args.stride, download=args.download)
+    rgb_ds = RGBDataset(
+        root=args.data_root, split="train", direction="front", clip_len=1, stride=args.stride, download=args.download
+    )
     index = rgb_ds.index
     seg_ds = SegmentationDataset(index=index, direction="front", download=False)
 
     train_items, val_items = _split_by_scenario(index, args.val_fraction)
-    print(f"Train: {len(train_items)} frames, Val: {len(val_items)} frames "
-          f"(stride {args.stride})", flush=True)
+    print(f"Train: {len(train_items)} frames, Val: {len(val_items)} frames (stride {args.stride})", flush=True)
 
     full_ds = SegTrainDataset(rgb_ds, seg_ds, class_map)
     loader_kwargs = dict(
-        batch_size=args.batch_size, num_workers=args.num_workers, pin_memory=True,
-        collate_fn=mask2former_collate, prefetch_factor=2 if args.num_workers > 0 else None,
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
+        pin_memory=True,
+        collate_fn=mask2former_collate,
+        prefetch_factor=2 if args.num_workers > 0 else None,
         persistent_workers=args.num_workers > 0,
     )
     train_loader = DataLoader(Subset(full_ds, train_items), shuffle=True, drop_last=True, **loader_kwargs)
@@ -247,12 +272,14 @@ def main() -> None:
     backbone_prefix = "model.pixel_level_module.encoder"
     backbone = [p for n, p in model.named_parameters() if n.startswith(backbone_prefix)]
     rest = [p for n, p in model.named_parameters() if not n.startswith(backbone_prefix)]
-    print(f"Param groups: backbone {len(backbone)} tensors @ lr×{args.backbone_lr_mult}, "
-          f"rest {len(rest)} tensors @ lr", flush=True)
+    print(
+        f"Param groups: backbone {len(backbone)} tensors @ lr×{args.backbone_lr_mult}, rest {len(rest)} tensors @ lr",
+        flush=True,
+    )
     optimizer = torch.optim.AdamW(
-        [{"params": backbone, "lr": args.lr * args.backbone_lr_mult},
-         {"params": rest, "lr": args.lr}],
-        lr=args.lr, weight_decay=args.weight_decay,
+        [{"params": backbone, "lr": args.lr * args.backbone_lr_mult}, {"params": rest, "lr": args.lr}],
+        lr=args.lr,
+        weight_decay=args.weight_decay,
     )
     total_steps = len(train_loader) * args.epochs
     if args.max_steps is not None:
@@ -268,7 +295,7 @@ def main() -> None:
     for epoch in range(args.epochs):
         if stop:
             break
-        pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{args.epochs}", unit="batch")
+        pbar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{args.epochs}", unit="batch")
         running_loss = 0.0
         for step, batch in enumerate(pbar):
             images = batch["images"].to(device, non_blocking=True)
@@ -277,8 +304,7 @@ def main() -> None:
 
             # Mask2Former computes its own Hungarian-matched mask + class loss.
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
-                loss = model(pixel_values=images, mask_labels=mask_labels,
-                             class_labels=class_labels).loss
+                loss = model(pixel_values=images, mask_labels=mask_labels, class_labels=class_labels).loss
 
             optimizer.zero_grad()
             loss.backward()
@@ -292,12 +318,13 @@ def main() -> None:
             writer.add_scalar("train/lr", scheduler.get_last_lr()[0], global_step)
 
             if global_step % args.val_every == 0:
-                metrics = validate(model, val_loader, device, num_classes,
-                                   max_batches=args.val_max_batches)
+                metrics = validate(model, val_loader, device, num_classes, max_batches=args.val_max_batches)
                 for k, v in metrics.items():
                     writer.add_scalar(f"val/{k}", v, global_step)
-                tqdm.write(f"  [step {global_step}] val loss={metrics['loss']:.4f} "
-                           f"OA={metrics['oa']:.4f} mIoU={metrics['miou']:.4f}")
+                tqdm.write(
+                    f"  [step {global_step}] val loss={metrics['loss']:.4f} "
+                    f"OA={metrics['oa']:.4f} mIoU={metrics['miou']:.4f}"
+                )
                 # tqdm.write goes to stdout, which is block-buffered when the run
                 # is redirected to a log file — without this, validation results
                 # only surface when the process exits.
@@ -307,21 +334,22 @@ def main() -> None:
                 stop = True
                 break
 
-    metrics = validate(model, val_loader, device, num_classes,
-                       max_batches=args.val_max_batches)
-    print(f"Final val: loss={metrics['loss']:.4f} OA={metrics['oa']:.4f} "
-          f"mIoU={metrics['miou']:.4f}", flush=True)
+    metrics = validate(model, val_loader, device, num_classes, max_batches=args.val_max_batches)
+    print(f"Final val: loss={metrics['loss']:.4f} OA={metrics['oa']:.4f} mIoU={metrics['miou']:.4f}", flush=True)
     writer.close()
 
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
     ckpt_path = CHECKPOINT_DIR / args.checkpoint_name
-    torch.save({
-        "model_state_dict": model.state_dict(),
-        "num_classes": num_classes,
-        "class_map": class_map,
-        "target_size": (TARGET_H, TARGET_W),
-        "pretrained": args.pretrained,
-    }, ckpt_path)
+    torch.save(
+        {
+            "model_state_dict": model.state_dict(),
+            "num_classes": num_classes,
+            "class_map": class_map,
+            "target_size": (TARGET_H, TARGET_W),
+            "pretrained": args.pretrained,
+        },
+        ckpt_path,
+    )
     print(f"Checkpoint saved to {ckpt_path}", flush=True)
 
 

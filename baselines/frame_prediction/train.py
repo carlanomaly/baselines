@@ -22,15 +22,15 @@ from pathlib import Path
 import torch
 import torch.distributed as dist
 import torch.nn.functional as F
+from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.download import ensure_parts, splits_for
+from carlanomaly.index import ScenarioIndex
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.utils.data import DataLoader, Dataset, Subset
 from torch.utils.data.distributed import DistributedSampler
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.rgb import RGBDataset
-from carlanomaly.download import ensure_parts, splits_for
 from baselines.frame_prediction.model import UNetFFP
 
 DEFAULT_DATA_ROOT = Path("./data")
@@ -54,7 +54,10 @@ class FFPDataset(Dataset):
         clip = self._rgb[idx]  # (T+1, 3, H, W) in [0, 1]
 
         clip = F.interpolate(
-            clip, size=(TARGET_H, TARGET_W), mode="bilinear", align_corners=False,
+            clip,
+            size=(TARGET_H, TARGET_W),
+            mode="bilinear",
+            align_corners=False,
         )
 
         context = clip[: self._T].reshape(-1, TARGET_H, TARGET_W)  # (3T, H, W)
@@ -81,9 +84,16 @@ def _split_by_scenario(index: ScenarioIndex, val_fraction: float, seed: int = 42
 
 
 @torch.no_grad()
-def validate(model: torch.nn.Module, val_loader: DataLoader, device: torch.device,
-             gdl_weight: float, writer: SummaryWriter | None, global_step: int,
-             rank: int = 0, ddp: bool = False) -> dict[str, float]:
+def validate(
+    model: torch.nn.Module,
+    val_loader: DataLoader,
+    device: torch.device,
+    gdl_weight: float,
+    writer: SummaryWriter | None,
+    global_step: int,
+    rank: int = 0,
+    ddp: bool = False,
+) -> dict[str, float]:
     model.eval()
     total_l2 = 0.0
     total_gdl = 0.0
@@ -141,10 +151,13 @@ def main() -> None:
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=500)
     parser.add_argument("--log-dir", type=str, default=str(_HERE / "runs"))
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     # ── DDP or single-GPU setup ───────────────────────────────────────
@@ -181,8 +194,9 @@ def main() -> None:
     # Data was already fetched by the rank-0 `ensure_parts` call above (and every
     # rank has waited at the barrier for it), so every rank builds its own
     # RGBDataset with download=False rather than racing to re-download.
-    rgb_ds = RGBDataset(root=args.data_root, split="train", direction="front",
-                       clip_len=clip_len, stride=1, download=False)
+    rgb_ds = RGBDataset(
+        root=args.data_root, split="train", direction="front", clip_len=clip_len, stride=1, download=False
+    )
     index = rgb_ds.index
 
     train_items, val_items = _split_by_scenario(index, args.val_fraction)
@@ -223,7 +237,7 @@ def main() -> None:
 
     # Unwrapped model reference for validation (avoids DDP forward-sync deadlock)
     val_model = model
-    if hasattr(val_model, '_orig_mod'):
+    if hasattr(val_model, "_orig_mod"):
         val_model = val_model._orig_mod
     if isinstance(val_model, DDP):
         val_model = val_model.module
@@ -240,8 +254,7 @@ def main() -> None:
         if sampler is not None:
             sampler.set_epoch(epoch)
 
-        pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{args.epochs}", unit="batch",
-                    disable=(rank != 0))
+        pbar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{args.epochs}", unit="batch", disable=(rank != 0))
         running_loss = 0.0
         for step, (context, target) in enumerate(pbar):
             context = context.to(device, non_blocking=True)
@@ -292,11 +305,14 @@ def main() -> None:
             raw_model = raw_model.module
         if hasattr(raw_model, "_orig_mod"):
             raw_model = raw_model._orig_mod
-        torch.save({
-            "model_state_dict": raw_model.state_dict(),
-            "context_frames": args.context_frames,
-            "target_size": (TARGET_H, TARGET_W),
-        }, ckpt_path)
+        torch.save(
+            {
+                "model_state_dict": raw_model.state_dict(),
+                "context_frames": args.context_frames,
+                "target_size": (TARGET_H, TARGET_W),
+            },
+            ckpt_path,
+        )
         print(f"Checkpoint saved to {ckpt_path}", flush=True)
 
     if ddp:

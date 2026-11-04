@@ -14,8 +14,8 @@ import os
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
-from torchvision.io import read_image, write_jpeg, ImageReadMode
-from torchvision.transforms.functional import resize, center_crop
+from torchvision.io import ImageReadMode, read_image, write_jpeg
+from torchvision.transforms.functional import center_crop, resize
 from tqdm import tqdm
 
 DEFAULT_DATA_ROOT = Path("./data")
@@ -48,10 +48,13 @@ def collect_paths(data_root: Path, out_root: Path) -> list[tuple[Path, Path]]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out-root", type=str, default=str(DEFAULT_OUT))
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     parser.add_argument("--workers", type=int, default=min(32, os.cpu_count() or 8))
     parser.add_argument("--quality", type=int, default=JPEG_QUALITY)
     args = parser.parse_args()
@@ -59,6 +62,7 @@ def main() -> None:
     data_root = Path(args.data_root)
     if args.download:
         from carlanomaly.download import ensure_parts
+
         ensure_parts(data_root, ["base"])
 
     out_root = Path(args.out_root)

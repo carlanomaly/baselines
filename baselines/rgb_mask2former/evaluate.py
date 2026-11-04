@@ -27,20 +27,20 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
+from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
+from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.datasets.segmentation import SegmentationDataset
+from carlanomaly.evaluator import (
+    PixelEvaluator,
+    ScenarioEvaluator,
+    SensorEvaluator,
+    TimestepEvaluator,
+)
+from carlanomaly.index import ScenarioIndex
 from torch.utils.data import DataLoader, Dataset
 from torchvision.transforms.functional import normalize
 from tqdm import tqdm
 
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.rgb import RGBDataset
-from carlanomaly.datasets.segmentation import SegmentationDataset
-from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
-from carlanomaly.evaluator import (
-    PixelEvaluator,
-    SensorEvaluator,
-    TimestepEvaluator,
-    ScenarioEvaluator,
-)
 from baselines.rgb_mask2former.model import (
     DEFAULT_PRETRAINED,
     SCORE_FNS,
@@ -89,8 +89,10 @@ class EvalDataset(Dataset):
     def __getitem__(self, idx: int) -> dict:
         rgb = self._rgb[idx].squeeze(0)
         rgb = F.interpolate(
-            rgb.unsqueeze(0), size=(TARGET_H, TARGET_W),
-            mode="bilinear", align_corners=False,
+            rgb.unsqueeze(0),
+            size=(TARGET_H, TARGET_W),
+            mode="bilinear",
+            align_corners=False,
         ).squeeze(0)
         # Mask2Former expects ImageNet-normalized input; RGBDataset already
         # yields [0, 1] floats, so only the mean/std step is left to apply.
@@ -100,10 +102,16 @@ class EvalDataset(Dataset):
             return {"rgb": rgb}
 
         seg = self._seg[idx]["semantic"].squeeze(0)  # (H, W) original res
-        seg = F.interpolate(
-            seg.float().unsqueeze(0).unsqueeze(0),
-            size=(TARGET_H, TARGET_W), mode="nearest",
-        ).squeeze(0).squeeze(0).long()
+        seg = (
+            F.interpolate(
+                seg.float().unsqueeze(0).unsqueeze(0),
+                size=(TARGET_H, TARGET_W),
+                mode="nearest",
+            )
+            .squeeze(0)
+            .squeeze(0)
+            .long()
+        )
         return {"rgb": rgb, "seg_labels": self._class_lut[seg]}
 
 
@@ -115,7 +123,9 @@ _REDUCE = {
 
 
 def compute_pixel_scores(
-    model: torch.nn.Module, images: torch.Tensor, score: str = "rba",
+    model: torch.nn.Module,
+    images: torch.Tensor,
+    score: str = "rba",
 ) -> torch.Tensor:
     """Full-resolution per-pixel anomaly scores ``(B, ORIG_H, ORIG_W)``.
 
@@ -134,15 +144,19 @@ def _to_full_res(scores: torch.Tensor) -> torch.Tensor:
     a shape check, so a score map at any other resolution silently misaligns.
     """
     return F.interpolate(
-        scores.unsqueeze(1), size=(ORIG_H, ORIG_W),
-        mode="bilinear", align_corners=False,
+        scores.unsqueeze(1),
+        size=(ORIG_H, ORIG_W),
+        mode="bilinear",
+        align_corners=False,
     ).squeeze(1)
 
 
-def _confusion_matrix(pred: torch.Tensor, target: torch.Tensor, num_classes: int, ignore_index: int = 0) -> torch.Tensor:
+def _confusion_matrix(
+    pred: torch.Tensor, target: torch.Tensor, num_classes: int, ignore_index: int = 0
+) -> torch.Tensor:
     mask = target != ignore_index
     idx = num_classes * target[mask] + pred[mask]
-    return torch.bincount(idx, minlength=num_classes ** 2).reshape(num_classes, num_classes)
+    return torch.bincount(idx, minlength=num_classes**2).reshape(num_classes, num_classes)
 
 
 def main() -> None:
@@ -151,23 +165,37 @@ def main() -> None:
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=6)
     parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "mask2former_swin_b.pt"))
-    parser.add_argument("--score", type=str, default="rba", choices=sorted(SCORE_FNS),
-                        help="rba (default) or the MaxLogit rule on the same semantic map")
-    parser.add_argument("--zero-shot", action="store_true",
-                        help="score with the published Cityscapes weights instead of a "
-                             "CarlAnomaly checkpoint; skips closed-set mIoU")
-    parser.add_argument("--pretrained", type=str, default=DEFAULT_PRETRAINED,
-                        help="HuggingFace model id; for a CarlAnomaly checkpoint this only "
-                             "selects the architecture (the checkpoint's own id wins if stored)")
-    parser.add_argument("--limit", type=int, default=None,
-                        help="evaluate only the first N frames (smoke test)")
-    parser.add_argument("--out-suffix", type=str, default="",
-                        help="suffix for results.json / score feathers, e.g. '_zeroshot'")
+    parser.add_argument(
+        "--score",
+        type=str,
+        default="rba",
+        choices=sorted(SCORE_FNS),
+        help="rba (default) or the MaxLogit rule on the same semantic map",
+    )
+    parser.add_argument(
+        "--zero-shot",
+        action="store_true",
+        help="score with the published Cityscapes weights instead of a CarlAnomaly checkpoint; skips closed-set mIoU",
+    )
+    parser.add_argument(
+        "--pretrained",
+        type=str,
+        default=DEFAULT_PRETRAINED,
+        help="HuggingFace model id; for a CarlAnomaly checkpoint this only "
+        "selects the architecture (the checkpoint's own id wins if stored)",
+    )
+    parser.add_argument("--limit", type=int, default=None, help="evaluate only the first N frames (smoke test)")
+    parser.add_argument(
+        "--out-suffix", type=str, default="", help="suffix for results.json / score feathers, e.g. '_zeroshot'"
+    )
     parser.add_argument("--reduction", type=str, default="max", choices=["max", "mean", "min"])
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -200,8 +228,9 @@ def main() -> None:
     model = model.to(device).eval()
 
     print("Building dataset index …", flush=True)
-    rgb_ds = RGBDataset(root=args.data_root, split="test", direction="front",
-                        clip_len=1, stride=1, download=args.download)
+    rgb_ds = RGBDataset(
+        root=args.data_root, split="test", direction="front", clip_len=1, stride=1, download=args.download
+    )
     eval_ds = WithIdentifiers(EvalDataset(rgb_ds, class_map))
     if args.limit is not None:
         eval_ds = torch.utils.data.Subset(eval_ds, range(min(args.limit, len(eval_ds))))
@@ -245,7 +274,9 @@ def main() -> None:
             if class_map is not None:
                 seg_labels = batch["data"]["seg_labels"].to(device, non_blocking=True)
                 conf += _confusion_matrix(
-                    sem.argmax(dim=1).reshape(-1), seg_labels.reshape(-1), num_classes,
+                    sem.argmax(dim=1).reshape(-1),
+                    seg_labels.reshape(-1),
+                    num_classes,
                 )
 
             pixel_scores = _to_full_res(score_fn(sem))
@@ -286,8 +317,7 @@ def main() -> None:
     }
 
     print("\n" + "=" * 60)
-    print(f"Mask2Former ({args.score.upper()}) Baseline Results"
-          f"{' — zero-shot Cityscapes' if args.zero_shot else ''}")
+    print(f"Mask2Former ({args.score.upper()}) Baseline Results{' — zero-shot Cityscapes' if args.zero_shot else ''}")
     print("=" * 60)
     pprint.pprint(results, width=80)
 

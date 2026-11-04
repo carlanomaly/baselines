@@ -61,7 +61,9 @@ def build_model(
     """
     kwargs = {} if zero_shot else {"num_labels": num_classes, "ignore_mismatched_sizes": True}
     model, info = Mask2FormerForUniversalSegmentation.from_pretrained(
-        pretrained, output_loading_info=True, **kwargs,
+        pretrained,
+        output_loading_info=True,
+        **kwargs,
     )
 
     missing = set(info.get("missing_keys", []))
@@ -87,8 +89,10 @@ def semantic_map(outputs, size: tuple[int, int]) -> torch.Tensor:
     """
     mask_cls = outputs.class_queries_logits.softmax(dim=-1)[..., :-1]  # (B, Q, K)
     mask_logits = F.interpolate(
-        outputs.masks_queries_logits, size=size,
-        mode="bilinear", align_corners=False,
+        outputs.masks_queries_logits,
+        size=size,
+        mode="bilinear",
+        align_corners=False,
     )
     return torch.einsum("bqk,bqhw->bkhw", mask_cls, mask_logits.sigmoid())
 

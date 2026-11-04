@@ -14,6 +14,7 @@ import random
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -24,11 +25,10 @@ from PIL import Image
 from torchvision.models.segmentation import deeplabv3_resnet50
 from tqdm import tqdm
 
-
-DATA_ROOT      = Path("./carlanomaly")
-CKPT_PATH      = DATA_ROOT / "baselines" / "rgb_segmentation" / "checkpoints" / "deeplabv3_r50_msp.pt"
-OUT_DIR        = DATA_ROOT / "baselines" / "rgb_segmentation"
-TL_CLASS  = 7   # TrafficLight
+DATA_ROOT = Path("./carlanomaly")
+CKPT_PATH = DATA_ROOT / "baselines" / "rgb_segmentation" / "checkpoints" / "deeplabv3_r50_msp.pt"
+OUT_DIR = DATA_ROOT / "baselines" / "rgb_segmentation"
+TL_CLASS = 7  # TrafficLight
 POLE_CLASS = 6  # Pole (attached to traffic light)
 TL_CLASSES = {TL_CLASS, POLE_CLASS}
 TARGET_H, TARGET_W = 540, 960
@@ -40,6 +40,7 @@ TL_ANOMALY_TYPES = {"traffic-light-flicker", "traffic-light-off", "traffic-light
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+
 
 def build_model(num_classes: int) -> torch.nn.Module:
     m = deeplabv3_resnet50(weights=None, aux_loss=True)
@@ -89,7 +90,7 @@ def collect_frames(data_root: Path, n_per_type: int, seed: int = 42):
 
     def scan_anomaly_scenario(sc_dir: Path, sc_type: str):
         mask_dir = sc_dir / "anomaly-front"
-        rgb_dir  = sc_dir / "rgb-front"
+        rgb_dir = sc_dir / "rgb-front"
         if not mask_dir.exists() or not rgb_dir.exists():
             return
         all_fids = [int(p.stem) for p in sorted(rgb_dir.glob("*.jpg"))]
@@ -111,8 +112,7 @@ def collect_frames(data_root: Path, n_per_type: int, seed: int = 42):
     # normal scenarios — sample a handful
     normal_root = data_root / "test" / "normal"
     normal_scenarios = [
-        sc for town in sorted(normal_root.iterdir()) if town.is_dir()
-        for sc in sorted(town.iterdir()) if sc.is_dir()
+        sc for town in sorted(normal_root.iterdir()) if town.is_dir() for sc in sorted(town.iterdir()) if sc.is_dir()
     ]
     chosen_normal = rng.sample(normal_scenarios, min(15, len(normal_scenarios)))
     for sc in chosen_normal:
@@ -138,11 +138,11 @@ def collect_frames(data_root: Path, n_per_type: int, seed: int = 42):
 # main
 # ---------------------------------------------------------------------------
 
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gpu", type=int, default=0)
-    parser.add_argument("--n-per-type", type=int, default=10,
-                        help="frames to sample per scenario (randomly chosen)")
+    parser.add_argument("--n-per-type", type=int, default=10, help="frames to sample per scenario (randomly chosen)")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -170,16 +170,16 @@ def main():
 
             # inference
             rgb = load_rgb(rgb_path)
-            rgb_small = F.interpolate(rgb.unsqueeze(0), size=(TARGET_H, TARGET_W),
-                                      mode="bilinear", align_corners=False).to(device)
+            rgb_small = F.interpolate(
+                rgb.unsqueeze(0), size=(TARGET_H, TARGET_W), mode="bilinear", align_corners=False
+            ).to(device)
             logits = model(rgb_small)["out"]  # (1, C, H_s, W_s)
-            logits_full = F.interpolate(logits, size=(ORIG_H, ORIG_W),
-                                        mode="bilinear", align_corners=False)
+            logits_full = F.interpolate(logits, size=(ORIG_H, ORIG_W), mode="bilinear", align_corners=False)
             maxlogit = -logits_full.amax(dim=1).squeeze(0).cpu().numpy()  # (H, W)
 
             # traffic-light + pole pixels
-            seg = load_seg(seg_path)                       # (H, W) CARLA class IDs
-            tl_mask = np.isin(seg, list(TL_CLASSES))       # bool (H, W)
+            seg = load_seg(seg_path)  # (H, W) CARLA class IDs
+            tl_mask = np.isin(seg, list(TL_CLASSES))  # bool (H, W)
 
             if not tl_mask.any():
                 continue
@@ -194,13 +194,15 @@ def main():
             is_anom = anomaly_arr[tl_mask]
 
             for score, anom in zip(scores, is_anom):
-                rows.append({
-                    "scenario_id": str(sc_dir),
-                    "frame_id": fid,
-                    "scenario_type": sc_type,
-                    "pixel_score": float(score),
-                    "is_anomalous": bool(anom),
-                })
+                rows.append(
+                    {
+                        "scenario_id": str(sc_dir),
+                        "frame_id": fid,
+                        "scenario_type": sc_type,
+                        "pixel_score": float(score),
+                        "is_anomalous": bool(anom),
+                    }
+                )
 
     df = pd.DataFrame(rows)
     print(f"\nCollected {len(df):,} traffic-light pixels")
@@ -214,14 +216,15 @@ def main():
     fig, ax = plt.subplots(figsize=(9, 5))
 
     groups = {
-        "Normal scenario (no anomaly)":          df[df.scenario_type == "normal"],
+        "Normal scenario (no anomaly)": df[df.scenario_type == "normal"],
         "Anomaly scenario — non-anomalous pixel": df[(df.scenario_type != "normal") & (~df.is_anomalous)],
-        "Anomaly scenario — anomalous pixel":     df[(df.scenario_type != "normal") & (df.is_anomalous)],
+        "Anomaly scenario — anomalous pixel": df[(df.scenario_type != "normal") & (df.is_anomalous)],
     }
     colors = ["steelblue", "darkorange", "crimson"]
     linestyles = ["-", "--", "-"]
 
     from scipy.stats import gaussian_kde
+
     x = np.linspace(df.pixel_score.min() - 0.5, df.pixel_score.max() + 0.5, 800)
     for (label, sub), color, ls in zip(groups.items(), colors, linestyles):
         if len(sub) < 10:
@@ -231,8 +234,9 @@ def main():
 
     ax.set_xlabel("MaxLogit anomaly score  (higher = more anomalous)", fontsize=12)
     ax.set_ylabel("Density", fontsize=12)
-    ax.set_title("MaxLogit score distribution for traffic-light pixels\n"
-                 "(CARLA class 7=TrafficLight, 6=Pole)", fontsize=12)
+    ax.set_title(
+        "MaxLogit score distribution for traffic-light pixels\n(CARLA class 7=TrafficLight, 6=Pole)", fontsize=12
+    )
     ax.legend(fontsize=10)
     ax.grid(True, alpha=0.3)
     plt.tight_layout()

@@ -14,14 +14,13 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
+from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.datasets.segmentation import SegmentationDataset
+from carlanomaly.index import ScenarioIndex
 from torch.utils.data import DataLoader, Dataset, Subset
 from torch.utils.tensorboard import SummaryWriter
 from torchvision.models.segmentation import deeplabv3_resnet50
 from tqdm import tqdm
-
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.rgb import RGBDataset
-from carlanomaly.datasets.segmentation import SegmentationDataset
 
 DEFAULT_DATA_ROOT = Path("./data")
 _HERE = Path(__file__).resolve().parent
@@ -50,19 +49,26 @@ class SegTrainDataset(Dataset):
         return len(self._rgb)
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
-        rgb = self._rgb[idx]          # (1, 3, H, W)
-        seg = self._seg[idx]          # dict with 'semantic': (1, H, W)
+        rgb = self._rgb[idx]  # (1, 3, H, W)
+        seg = self._seg[idx]  # dict with 'semantic': (1, H, W)
         semantic = seg["semantic"]
 
-        rgb = rgb.squeeze(0)          # (3, H, W)
+        rgb = rgb.squeeze(0)  # (3, H, W)
         semantic = semantic.squeeze(0)  # (H, W)
 
-        rgb = F.interpolate(rgb.unsqueeze(0), size=(TARGET_H, TARGET_W), mode="bilinear", align_corners=False).squeeze(0)
-        semantic = F.interpolate(
-            semantic.float().unsqueeze(0).unsqueeze(0),
-            size=(TARGET_H, TARGET_W),
-            mode="nearest",
-        ).squeeze(0).squeeze(0).long()
+        rgb = F.interpolate(rgb.unsqueeze(0), size=(TARGET_H, TARGET_W), mode="bilinear", align_corners=False).squeeze(
+            0
+        )
+        semantic = (
+            F.interpolate(
+                semantic.float().unsqueeze(0).unsqueeze(0),
+                size=(TARGET_H, TARGET_W),
+                mode="nearest",
+            )
+            .squeeze(0)
+            .squeeze(0)
+            .long()
+        )
 
         semantic = self._map_tensor[semantic]
 
@@ -76,10 +82,12 @@ def build_model(num_classes: int) -> torch.nn.Module:
     return model
 
 
-def _confusion_matrix(pred: torch.Tensor, target: torch.Tensor, num_classes: int, ignore_index: int = 0) -> torch.Tensor:
+def _confusion_matrix(
+    pred: torch.Tensor, target: torch.Tensor, num_classes: int, ignore_index: int = 0
+) -> torch.Tensor:
     mask = target != ignore_index
     idx = num_classes * target[mask] + pred[mask]
-    return torch.bincount(idx, minlength=num_classes ** 2).reshape(num_classes, num_classes)
+    return torch.bincount(idx, minlength=num_classes**2).reshape(num_classes, num_classes)
 
 
 def _split_by_scenario(index: ScenarioIndex, val_fraction: float, seed: int = 42) -> tuple[list[int], list[int]]:
@@ -93,8 +101,14 @@ def _split_by_scenario(index: ScenarioIndex, val_fraction: float, seed: int = 42
 
 
 @torch.no_grad()
-def validate(model: torch.nn.Module, val_loader: DataLoader, device: torch.device, num_classes: int,
-             writer: torch.utils.tensorboard.SummaryWriter | None = None, global_step: int = 0) -> dict[str, float]:
+def validate(
+    model: torch.nn.Module,
+    val_loader: DataLoader,
+    device: torch.device,
+    num_classes: int,
+    writer: torch.utils.tensorboard.SummaryWriter | None = None,
+    global_step: int = 0,
+) -> dict[str, float]:
     model.eval()
     total_loss = 0.0
     conf = torch.zeros(num_classes, num_classes, dtype=torch.long)
@@ -155,10 +169,13 @@ def main() -> None:
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=500)
     parser.add_argument("--log-dir", type=str, default=str(_HERE / "runs"))
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -171,8 +188,9 @@ def main() -> None:
     print(f"Class map: {len(class_map)} original IDs → {num_classes} contiguous classes", flush=True)
 
     print("Building dataset index …", flush=True)
-    rgb_ds = RGBDataset(root=args.data_root, split="train", direction="front",
-                        clip_len=1, stride=1, download=args.download)
+    rgb_ds = RGBDataset(
+        root=args.data_root, split="train", direction="front", clip_len=1, stride=1, download=args.download
+    )
     index = rgb_ds.index
     seg_ds = SegmentationDataset(index=index, direction="front", download=False)
 
@@ -209,7 +227,7 @@ def main() -> None:
     global_step = 0
 
     for epoch in range(args.epochs):
-        pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{args.epochs}", unit="batch")
+        pbar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{args.epochs}", unit="batch")
         running_loss = 0.0
         for step, (images, targets) in enumerate(pbar):
             images = images.to(device, non_blocking=True)
@@ -239,18 +257,24 @@ def main() -> None:
                 metrics = validate(model, val_loader, device, num_classes, writer, global_step)
                 for k, v in metrics.items():
                     writer.add_scalar(f"val/{k}", v, global_step)
-                tqdm.write(f"  [step {global_step}] val loss={metrics['loss']:.4f} OA={metrics['oa']:.4f} mIoU={metrics['miou']:.4f}")
+                tqdm.write(
+                    f"  [step {global_step}] val loss={metrics['loss']:.4f} OA={metrics['oa']:.4f}"
+                    f" mIoU={metrics['miou']:.4f}"
+                )
 
     writer.close()
 
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
     ckpt_path = CHECKPOINT_DIR / "deeplabv3_r50_msp.pt"
-    torch.save({
-        "model_state_dict": model.state_dict(),
-        "num_classes": num_classes,
-        "class_map": class_map,
-        "target_size": (TARGET_H, TARGET_W),
-    }, ckpt_path)
+    torch.save(
+        {
+            "model_state_dict": model.state_dict(),
+            "num_classes": num_classes,
+            "class_map": class_map,
+            "target_size": (TARGET_H, TARGET_W),
+        },
+        ckpt_path,
+    )
     print(f"Checkpoint saved to {ckpt_path}", flush=True)
 
 

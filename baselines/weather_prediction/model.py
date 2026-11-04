@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 import torch.nn as nn
-from torchvision.models import resnet18, ResNet18_Weights
+from torchvision.models import ResNet18_Weights, resnet18
 
 
 class WeatherPredictor(nn.Module):
@@ -18,4 +18,4 @@ class WeatherPredictor(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         feat = self.features(x).flatten(1)  # (B, 512)
-        return self.head(feat)              # (B, n_outputs)
+        return self.head(feat)  # (B, n_outputs)

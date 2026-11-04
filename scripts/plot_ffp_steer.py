@@ -11,6 +11,7 @@ import argparse
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.colors as mcolors
 import matplotlib.gridspec as gridspec
@@ -52,24 +53,21 @@ def load_rgb(scenario: Path, frame_id: int) -> torch.Tensor:
     path = scenario / "rgb-front" / f"{frame_id:06d}.jpg"
     img = Image.open(path).convert("RGB")
     arr = torch.from_numpy(np.array(img)).permute(2, 0, 1).float() / 255.0
-    return F.interpolate(arr.unsqueeze(0), size=(TARGET_H, TARGET_W),
-                         mode="bilinear", align_corners=False).squeeze(0)
+    return F.interpolate(arr.unsqueeze(0), size=(TARGET_H, TARGET_W), mode="bilinear", align_corners=False).squeeze(0)
 
 
 def to_np(t: torch.Tensor) -> np.ndarray:
     return t.permute(1, 2, 0).clamp(0, 1).cpu().numpy()
 
 
-def make_plot(scenario: Path, display_frames: list, out_path: Path,
-              model: UNetFFP, feather_score: dict) -> None:
+def make_plot(scenario: Path, display_frames: list, out_path: Path, model: UNetFFP, feather_score: dict) -> None:
     n_cols = len(display_frames)
     row_labels = ["Observed", "FFP prediction", "Per-pixel error"]
 
     targets, preds, error_maps, scores = [], [], [], []
     with torch.no_grad():
         for fid in display_frames:
-            ctx = torch.stack([load_rgb(scenario, fid - CONTEXT_FRAMES + i)
-                               for i in range(CONTEXT_FRAMES)])
+            ctx = torch.stack([load_rgb(scenario, fid - CONTEXT_FRAMES + i) for i in range(CONTEXT_FRAMES)])
             context = ctx.reshape(-1, TARGET_H, TARGET_W).unsqueeze(0)
             target = load_rgb(scenario, fid)
             pred = model(context).squeeze(0)
@@ -85,20 +83,22 @@ def make_plot(scenario: Path, display_frames: list, out_path: Path,
 
     fig = plt.figure(figsize=(2.2 * n_cols + 0.4, 5.8))
     gs = gridspec.GridSpec(
-        3, n_cols + 1,
+        3,
+        n_cols + 1,
         figure=fig,
         hspace=0.03,
         wspace=0.04,
         width_ratios=[1] * n_cols + [0.04],
-        left=0.04, right=0.97, top=0.92, bottom=0.09,
+        left=0.04,
+        right=0.97,
+        top=0.92,
+        bottom=0.09,
     )
 
     first_ax = [None, None, None]
     err_ims = []
 
-    for col, (fid, target, pred, err, score) in enumerate(
-        zip(display_frames, targets, preds, error_maps, scores)
-    ):
+    for col, (fid, target, pred, err, score) in enumerate(zip(display_frames, targets, preds, error_maps, scores)):
         ax_obs = fig.add_subplot(gs[0, col])
         ax_pred = fig.add_subplot(gs[1, col])
         ax_err = fig.add_subplot(gs[2, col])
@@ -127,8 +127,7 @@ def make_plot(scenario: Path, display_frames: list, out_path: Path,
     for ax, label in zip(first_ax, row_labels):
         pos = ax.get_position()
         y_center = (pos.y0 + pos.y1) / 2
-        fig.text(0.005, y_center, label, va="center", ha="right",
-                 fontsize=9, rotation=90, transform=fig.transFigure)
+        fig.text(0.005, y_center, label, va="center", ha="right", fontsize=9, rotation=90, transform=fig.transFigure)
 
     fig.savefig(out_path, dpi=300, bbox_inches="tight")
     print(f"Saved → {out_path}")

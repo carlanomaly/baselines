@@ -29,30 +29,33 @@ from __future__ import annotations
 
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 import torch
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, Dataset
-from torchvision.models.segmentation import deeplabv3_resnet50
-from tqdm import tqdm
-
-from carlanomaly.index import ScenarioIndex
+from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
 from carlanomaly.datasets.rgb import RGBDataset
 from carlanomaly.datasets.weather import WeatherDataset
-from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
+from carlanomaly.index import ScenarioIndex
+from torch.utils.data import DataLoader, Dataset
+from torchvision.models.segmentation import deeplabv3_resnet50
+from torchvision.transforms.functional import normalize as _imagenet_normalize
+from tqdm import tqdm
+
+from baselines.frame_prediction.model import UNetFFP
 from baselines.lidar_panoptic.evaluate import (
     EvalDataset as _PanopticEvalDataset,
-    eval_collate as _panoptic_eval_collate,
     build_model as _build_panoptic_model,
     compute_point_scores,
+    eval_collate as _panoptic_eval_collate,
 )
+from baselines.rgb_mask2former.evaluate import compute_pixel_scores as _mask2former_pixel_scores
+from baselines.rgb_mask2former.model import build_model as _build_mask2former_model
 from baselines.weather_prediction.evaluate import WeatherEvalPair
 from baselines.weather_prediction.model import WeatherPredictor
 
-FrameKey = Tuple[str, int]
+FrameKey = tuple[str, int]
 TARGET_H, TARGET_W = 540, 960
 
 
@@ -90,8 +93,10 @@ class _SegScoreDataset(Dataset):
     def __getitem__(self, idx: int) -> dict:
         rgb = self._rgb[idx].squeeze(0)
         rgb = F.interpolate(
-            rgb.unsqueeze(0), size=(TARGET_H, TARGET_W),
-            mode="bilinear", align_corners=False,
+            rgb.unsqueeze(0),
+            size=(TARGET_H, TARGET_W),
+            mode="bilinear",
+            align_corners=False,
         ).squeeze(0)
         return {"rgb": rgb}
 
@@ -104,7 +109,7 @@ def run_seg_frame_scores(
     batch_size: int = 16,
     num_workers: int = 8,
     desc: str = "seg",
-) -> Dict[FrameKey, float]:
+) -> dict[FrameKey, float]:
     """MaxLogit frame scores (max over pixels) for every frame in ``index``.
 
     ``max`` over bilinearly-upsampled pixel scores equals ``max`` at the model's
@@ -116,11 +121,16 @@ def run_seg_frame_scores(
 
     ds = WithIdentifiers(_SegScoreDataset(index))
     loader = DataLoader(
-        ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
-        pin_memory=True, collate_fn=carlanomaly_collate_fn, persistent_workers=num_workers > 0,
+        ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=True,
+        collate_fn=carlanomaly_collate_fn,
+        persistent_workers=num_workers > 0,
     )
 
-    scores: Dict[FrameKey, float] = {}
+    scores: dict[FrameKey, float] = {}
     for batch in tqdm(loader, desc=desc, unit="batch"):
         images = batch["data"]["rgb"].to(device, non_blocking=True)
         logits = model(images)["out"]  # (B, C, h, w)
@@ -142,7 +152,7 @@ def run_point_frame_scores(
     batch_size: int = 8,
     num_workers: int = 8,
     desc: str = "point",
-) -> Dict[FrameKey, float]:
+) -> dict[FrameKey, float]:
     """Mask4Former panoptic-confidence frame scores (max over real points) for
     every frame in ``index``. ``batch_size`` is a no-op (kept for call-site
     compatibility): Mask4Former processes one frame at a time, same as the
@@ -152,11 +162,16 @@ def run_point_frame_scores(
 
     ds = WithIdentifiers(_PanopticEvalDataset(index))
     loader = DataLoader(
-        ds, batch_size=1, shuffle=False, num_workers=num_workers,
-        pin_memory=True, collate_fn=_panoptic_eval_collate, persistent_workers=num_workers > 0,
+        ds,
+        batch_size=1,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=True,
+        collate_fn=_panoptic_eval_collate,
+        persistent_workers=num_workers > 0,
     )
 
-    scores: Dict[FrameKey, float] = {}
+    scores: dict[FrameKey, float] = {}
     for batch in tqdm(loader, desc=desc, unit="frame"):
         point_scores = compute_point_scores(model, batch, device)
         sid = batch["scenario_id"]
@@ -171,11 +186,6 @@ def run_point_frame_scores(
 # detector with a temporal one. ``run_seg_frame_scores``/``run_point_frame_scores``
 # above are kept for reference/rollback but are no longer called by evaluate.py.
 # ---------------------------------------------------------------------------
-
-from torchvision.transforms.functional import normalize as _imagenet_normalize
-from baselines.rgb_mask2former.model import build_model as _build_mask2former_model
-from baselines.rgb_mask2former.evaluate import compute_pixel_scores as _mask2former_pixel_scores
-from baselines.frame_prediction.model import UNetFFP
 
 _IMAGENET_MEAN = [0.485, 0.456, 0.406]
 _IMAGENET_STD = [0.229, 0.224, 0.225]
@@ -198,8 +208,10 @@ class _Mask2FormerScoreDataset(Dataset):
     def __getitem__(self, idx: int) -> dict:
         rgb = self._rgb[idx].squeeze(0)
         rgb = F.interpolate(
-            rgb.unsqueeze(0), size=(TARGET_H, TARGET_W),
-            mode="bilinear", align_corners=False,
+            rgb.unsqueeze(0),
+            size=(TARGET_H, TARGET_W),
+            mode="bilinear",
+            align_corners=False,
         ).squeeze(0)
         rgb = _imagenet_normalize(rgb, _IMAGENET_MEAN, _IMAGENET_STD)
         return {"rgb": rgb}
@@ -214,7 +226,7 @@ def run_mask2former_frame_scores(
     num_workers: int = 8,
     score: str = "rba",
     desc: str = "mask2former",
-) -> Dict[FrameKey, float]:
+) -> dict[FrameKey, float]:
     """RbA/MaxLogit frame scores (max over pixels) for every frame in ``index``,
     using an ``rgb_mask2former`` checkpoint. Replaces ``run_seg_frame_scores``
     (DeepLabV3) as the multimodal baseline's segmentation-based detector."""
@@ -225,11 +237,16 @@ def run_mask2former_frame_scores(
 
     ds = WithIdentifiers(_Mask2FormerScoreDataset(index))
     loader = DataLoader(
-        ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
-        pin_memory=True, collate_fn=carlanomaly_collate_fn, persistent_workers=num_workers > 0,
+        ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=True,
+        collate_fn=carlanomaly_collate_fn,
+        persistent_workers=num_workers > 0,
     )
 
-    scores: Dict[FrameKey, float] = {}
+    scores: dict[FrameKey, float] = {}
     for batch in tqdm(loader, desc=desc, unit="batch"):
         images = batch["data"]["rgb"].to(device, non_blocking=True)
         scenario_ids = batch["scenario_id"]
@@ -260,7 +277,10 @@ class _FFPScoreDataset(Dataset):
     def __getitem__(self, idx: int) -> dict:
         clip = self._rgb[idx]
         clip_small = F.interpolate(
-            clip, size=(TARGET_H, TARGET_W), mode="bilinear", align_corners=False,
+            clip,
+            size=(TARGET_H, TARGET_W),
+            mode="bilinear",
+            align_corners=False,
         )
         context = clip_small[: self._T].reshape(-1, TARGET_H, TARGET_W)
         target = clip_small[self._T]
@@ -275,7 +295,7 @@ def run_ffp_frame_scores(
     batch_size: int = 16,
     num_workers: int = 8,
     desc: str = "ffp",
-) -> Dict[FrameKey, float]:
+) -> dict[FrameKey, float]:
     """Max-pixel squared prediction-error frame scores, using the
     ``frame_prediction`` (FFP U-Net) checkpoint. Replaces
     ``run_point_frame_scores`` (LiDAR/Mask4Former) as the multimodal
@@ -297,11 +317,16 @@ def run_ffp_frame_scores(
     rgb_ds = RGBDataset(index=index, direction="front")
     ds = WithIdentifiers(_FFPScoreDataset(rgb_ds, context_frames))
     loader = DataLoader(
-        ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
-        pin_memory=True, collate_fn=carlanomaly_collate_fn, persistent_workers=num_workers > 0,
+        ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=True,
+        collate_fn=carlanomaly_collate_fn,
+        persistent_workers=num_workers > 0,
     )
 
-    scores: Dict[FrameKey, float] = {}
+    scores: dict[FrameKey, float] = {}
     for batch in tqdm(loader, desc=desc, unit="batch"):
         context = batch["data"]["context"].to(device, non_blocking=True)
         target = batch["data"]["target"].to(device, non_blocking=True)
@@ -320,9 +345,9 @@ def run_ffp_frame_scores(
 # ---------------------------------------------------------------------------
 
 
-def collision_frame_scores(index: ScenarioIndex) -> Dict[FrameKey, float]:
+def collision_frame_scores(index: ScenarioIndex) -> dict[FrameKey, float]:
     """``1.0`` for any frame with a collision, ``0.0`` otherwise."""
-    scores: Dict[FrameKey, float] = {}
+    scores: dict[FrameKey, float] = {}
     for rec in index.records:
         sid = str(rec.path)
         coll_path = rec.path / "collisions.feather"
@@ -330,7 +355,7 @@ def collision_frame_scores(index: ScenarioIndex) -> Dict[FrameKey, float]:
         if coll_path.exists():
             df = pd.read_feather(coll_path)
             if "frame" in df.columns and len(df) > 0:
-                coll_frames = set(int(f) for f in df["frame"].values)
+                coll_frames = {int(f) for f in df["frame"].values}
         for fid in range(rec.n_timesteps):
             scores[(sid, fid)] = 1.0 if fid in coll_frames else 0.0
     return scores
@@ -349,19 +374,19 @@ def weather_change_scale(index: ScenarioIndex) -> pd.Series:
     return std[std > 1e-6]
 
 
-def weather_change_frame_scores(index: ScenarioIndex, scale: pd.Series) -> Dict[FrameKey, float]:
+def weather_change_frame_scores(index: ScenarioIndex, scale: pd.Series) -> dict[FrameKey, float]:
     """How far the logged weather has moved since the scenario's first
     timestep: the Euclidean norm of the change per column, in units of
     ``scale`` (see :func:`weather_change_scale`). Causal, ``0.0`` while the
     weather is unchanged, and growing with the size of the change.
     """
     cols = list(scale.index)
-    scores: Dict[FrameKey, float] = {}
+    scores: dict[FrameKey, float] = {}
     for rec in index.records:
         sid = str(rec.path)
         w = pd.read_feather(rec.path / "weather.feather")[cols]
         z = (w - w.iloc[0]) / scale
-        for fid, v in enumerate(np.sqrt((z ** 2).sum(axis=1)).to_numpy()[: rec.n_timesteps]):
+        for fid, v in enumerate(np.sqrt((z**2).sum(axis=1)).to_numpy()[: rec.n_timesteps]):
             scores[(sid, fid)] = float(v)
     return scores
 
@@ -374,7 +399,7 @@ def run_weather_predictions(
     batch_size: int = 128,
     num_workers: int = 8,
     data_root: Path | str = ".",
-    cache_root: Optional[Path] = None,
+    cache_root: Path | None = None,
     desc: str = "weather-pred",
 ) -> pd.DataFrame:
     """The weather-prediction model's from-image weather estimate for every
@@ -397,8 +422,13 @@ def run_weather_predictions(
         WeatherEvalPair(index, weather_ds, ckpt["target_idx"], ckpt["img_size"], Path(data_root), cache_root)
     )
     loader = DataLoader(
-        ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
-        pin_memory=True, collate_fn=carlanomaly_collate_fn, persistent_workers=num_workers > 0,
+        ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=True,
+        collate_fn=carlanomaly_collate_fn,
+        persistent_workers=num_workers > 0,
     )
     sids: list[str] = []
     fids: list[int] = []
@@ -415,8 +445,11 @@ def run_weather_predictions(
 
 
 def weather_predicted_change_scores(
-    preds: pd.DataFrame, window: int, lag: int, segment_len: Optional[int] = None,
-) -> Dict[FrameKey, float]:
+    preds: pd.DataFrame,
+    window: int,
+    lag: int,
+    segment_len: int | None = None,
+) -> dict[FrameKey, float]:
     """How much the *predicted* weather has changed over the last ``lag`` frames:
     the norm of the difference between the mean prediction of the last
     ``window`` frames and that of the ``window`` frames ending ``lag`` frames
@@ -430,19 +463,19 @@ def weather_predicted_change_scores(
     (used to make the long train scenarios comparable to 300-frame test ones).
     """
     cols = [c for c in preds.columns if c not in ("scenario_id", "timestep_id")]
-    scores: Dict[FrameKey, float] = {}
+    scores: dict[FrameKey, float] = {}
     for sid, g in preds.sort_values(["scenario_id", "timestep_id"]).groupby("scenario_id", sort=False):
         p, fids = g[cols].to_numpy(np.float64), g["timestep_id"].to_numpy()
         n = len(p) if segment_len is None else segment_len
         for a in range(0, len(p) - n + 1, n):
-            seg = p[a:a + n]
+            seg = p[a : a + n]
             c = np.vstack([np.zeros((1, seg.shape[1])), np.cumsum(seg, axis=0)])
             hi = np.arange(1, n + 1)
             lo = np.maximum(hi - window, 0)
             mean = (c[hi] - c[lo]) / (hi - lo)[:, None]
             s = np.zeros(n)
             s[lag:] = np.linalg.norm(mean[lag:] - mean[:-lag], axis=1)
-            for fid, v in zip(fids[a:a + n], s):
+            for fid, v in zip(fids[a : a + n], s):
                 scores[(sid, int(fid))] = float(v)
     return scores
 
@@ -457,7 +490,7 @@ def run_vjepa_frame_scores(
     batch_size: int = 1,
     num_workers: int = 4,
     desc: str = "vjepa",
-) -> Dict[FrameKey, float]:
+) -> dict[FrameKey, float]:
     """V-JEPA 2 latent-prediction-error frame scores, exactly as
     ``vjepa_prediction/evaluate.py`` computes them: ``index`` must hold clips
     (``clip_len``/``stride`` as in that evaluation); frames scored by several
@@ -469,11 +502,17 @@ def run_vjepa_frame_scores(
     model.predictor.load_state_dict({k.removeprefix("_orig_mod."): v for k, v in ckpt["model_state_dict"].items()})
     model = model.to(device).eval()
     ds = WithIdentifiers(ClipDataset(RGBDataset(index=index, direction="front"), model.config.crop_size))
-    loader = DataLoader(ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
-                        pin_memory=True, collate_fn=carlanomaly_collate_fn,
-                        prefetch_factor=1 if num_workers > 0 else None)
+    loader = DataLoader(
+        ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=True,
+        collate_fn=carlanomaly_collate_fn,
+        prefetch_factor=1 if num_workers > 0 else None,
+    )
     tubelet = model.config.tubelet_size
-    acc: Dict[FrameKey, list] = defaultdict(list)
+    acc: dict[FrameKey, list] = defaultdict(list)
     for batch in tqdm(loader, desc=desc, unit="batch"):
         videos = batch["data"]["video"].to(device, non_blocking=True)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
@@ -494,9 +533,9 @@ def run_weather_frame_scores(
     batch_size: int = 128,
     num_workers: int = 8,
     data_root: Path | str = ".",
-    cache_root: Optional[Path] = None,
+    cache_root: Path | None = None,
     desc: str = "weather",
-) -> Dict[FrameKey, float]:
+) -> dict[FrameKey, float]:
     """Weather-prediction-residual frame scores: normalized squared error
     between the model's from-image weather estimate and the true weather
     vector, summed over target columns (see
@@ -521,15 +560,18 @@ def run_weather_frame_scores(
     valid_cols = (target_std > 1e-6).float()
 
     weather_ds = WeatherDataset(index=index)
-    ds = WithIdentifiers(
-        WeatherEvalPair(index, weather_ds, target_idx, img_size, Path(data_root), cache_root)
-    )
+    ds = WithIdentifiers(WeatherEvalPair(index, weather_ds, target_idx, img_size, Path(data_root), cache_root))
     loader = DataLoader(
-        ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
-        pin_memory=True, collate_fn=carlanomaly_collate_fn, persistent_workers=num_workers > 0,
+        ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=True,
+        collate_fn=carlanomaly_collate_fn,
+        persistent_workers=num_workers > 0,
     )
 
-    scores: Dict[FrameKey, float] = {}
+    scores: dict[FrameKey, float] = {}
     for batch in tqdm(loader, desc=desc, unit="batch"):
         imgs = batch["data"]["rgb"].to(device, non_blocking=True)
         targets = batch["data"]["target"].to(device, non_blocking=True)

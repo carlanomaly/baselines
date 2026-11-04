@@ -21,14 +21,14 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
+from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.index import ScenarioIndex
 from torch.utils.data import DataLoader, Subset
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.rgb import RGBDataset
-from baselines.vjepa_prediction.model import DEFAULT_PRETRAINED, build_model, n_slices_for, slice_masks
 from baselines.vjepa_prediction.evaluate import ClipDataset
+from baselines.vjepa_prediction.model import DEFAULT_PRETRAINED, build_model, n_slices_for, slice_masks
 
 DEFAULT_DATA_ROOT = Path("./data")
 _HERE = Path(__file__).resolve().parent
@@ -76,7 +76,9 @@ def predict_and_target(model, videos: torch.Tensor, context_slices: int, targets
 
     hidden_rep = hidden.repeat(len(targets), 1, 1)
     predicted = model.predictor(
-        encoder_hidden_states=hidden_rep, context_mask=[ctx_mask], target_mask=[tgt_mask],
+        encoder_hidden_states=hidden_rep,
+        context_mask=[ctx_mask],
+        target_mask=[tgt_mask],
     ).last_hidden_state
     target = hidden_rep.gather(1, tgt_mask.unsqueeze(-1).expand(-1, -1, hidden_rep.size(-1)))
     return predicted, target
@@ -104,27 +106,36 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--weight-decay", type=float, default=0.05)
     parser.add_argument("--clip-len", type=int, default=64)
-    parser.add_argument("--clip-stride", type=int, default=64,
-                        help="non-overlapping by default for training throughput; "
-                             "evaluate.py uses 32 (overlapping) for score coverage")
+    parser.add_argument(
+        "--clip-stride",
+        type=int,
+        default=64,
+        help="non-overlapping by default for training throughput; evaluate.py uses 32 (overlapping) for score coverage",
+    )
     parser.add_argument("--context-slices", type=int, default=8)
-    parser.add_argument("--targets-per-clip", type=int, default=6,
-                        help="random target slices scored per clip per step; "
-                             "None scores all (~24) — expensive, rarely worth it")
+    parser.add_argument(
+        "--targets-per-clip",
+        type=int,
+        default=6,
+        help="random target slices scored per clip per step; None scores all (~24) — expensive, rarely worth it",
+    )
     parser.add_argument("--pretrained", type=str, default=DEFAULT_PRETRAINED)
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--val-fraction", type=float, default=0.05)
     parser.add_argument("--val-every", type=int, default=200)
-    parser.add_argument("--stride", type=int, default=1,
-                        help="extra multiplier on --clip-stride, for cheaply subsampling "
-                             "the train split (e.g. --stride 4 keeps 1 clip start in 4)")
+    parser.add_argument(
+        "--stride",
+        type=int,
+        default=1,
+        help="extra multiplier on --clip-stride, for cheaply subsampling "
+        "the train split (e.g. --stride 4 keeps 1 clip start in 4)",
+    )
     parser.add_argument("--max-steps", type=int, default=None)
     parser.add_argument("--checkpoint-name", type=str, default="vjepa2_predictor.pt")
     parser.add_argument("--log-dir", type=str, default=str(_HERE / "runs"))
     parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT))
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -133,21 +144,31 @@ def main() -> None:
 
     print(f"Loading {args.pretrained} (encoder frozen) …", flush=True)
     model = build_model(args.pretrained).to(device)
-    model.encoder.eval()          # frozen: no dropout/BN drift, no grad either way
+    model.encoder.eval()  # frozen: no dropout/BN drift, no grad either way
     model.predictor.train()
 
     print("Building dataset index …", flush=True)
-    rgb_ds = RGBDataset(root=args.data_root, split="train", direction="front",
-                        clip_len=args.clip_len, stride=args.clip_stride * args.stride,
-                        download=args.download)
+    rgb_ds = RGBDataset(
+        root=args.data_root,
+        split="train",
+        direction="front",
+        clip_len=args.clip_len,
+        stride=args.clip_stride * args.stride,
+        download=args.download,
+    )
     index = rgb_ds.index
     train_items, val_items = _split_by_scenario(index, args.val_fraction)
-    print(f"Train: {len(train_items)} clips, Val: {len(val_items)} clips "
-          f"(clip_len={args.clip_len}, clip_stride={args.clip_stride})", flush=True)
+    print(
+        f"Train: {len(train_items)} clips, Val: {len(val_items)} clips "
+        f"(clip_len={args.clip_len}, clip_stride={args.clip_stride})",
+        flush=True,
+    )
 
     full_ds = ClipDataset(rgb_ds, model.config.crop_size)
     loader_kwargs = dict(
-        batch_size=args.batch_size, num_workers=args.num_workers, pin_memory=True,
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
+        pin_memory=True,
         prefetch_factor=2 if args.num_workers > 0 else None,
         persistent_workers=args.num_workers > 0,
     )
@@ -155,7 +176,9 @@ def main() -> None:
     val_loader = DataLoader(Subset(full_ds, val_items), shuffle=False, **loader_kwargs)
 
     optimizer = torch.optim.AdamW(
-        model.predictor.parameters(), lr=args.lr, weight_decay=args.weight_decay,
+        model.predictor.parameters(),
+        lr=args.lr,
+        weight_decay=args.weight_decay,
     )
     total_steps = len(train_loader) * args.epochs
     if args.max_steps is not None:
@@ -170,7 +193,7 @@ def main() -> None:
     for epoch in range(args.epochs):
         if stop:
             break
-        pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{args.epochs}", unit="batch")
+        pbar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{args.epochs}", unit="batch")
         running = 0.0
         for step, batch in enumerate(pbar):
             videos = batch["video"].to(device, non_blocking=True)
@@ -205,13 +228,16 @@ def main() -> None:
 
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
     ckpt_path = CHECKPOINT_DIR / args.checkpoint_name
-    torch.save({
-        "model_state_dict": model.predictor.state_dict(),
-        "pretrained": args.pretrained,
-        "context_slices": args.context_slices,
-        "clip_len": args.clip_len,
-        "target_size": model.config.crop_size,
-    }, ckpt_path)
+    torch.save(
+        {
+            "model_state_dict": model.predictor.state_dict(),
+            "pretrained": args.pretrained,
+            "context_slices": args.context_slices,
+            "clip_len": args.clip_len,
+            "target_size": model.config.crop_size,
+        },
+        ckpt_path,
+    )
     print(f"Checkpoint saved to {ckpt_path}", flush=True)
 
 

@@ -20,18 +20,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
+from carlanomaly.datasets import WithIdentifiers
+from carlanomaly.datasets.pointcloud import PointCloudDataset
+from carlanomaly.evaluator import (
+    PointEvaluator,
+    ScenarioEvaluator,
+    SensorEvaluator,
+    TimestepEvaluator,
+)
+from carlanomaly.index import ScenarioIndex
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.pointcloud import PointCloudDataset
-from carlanomaly.datasets import WithIdentifiers
-from carlanomaly.evaluator import (
-    PointEvaluator,
-    SensorEvaluator,
-    TimestepEvaluator,
-    ScenarioEvaluator,
-)
 from baselines.lidar_segmentation.model import PointNetSeg
 
 DEFAULT_DATA_ROOT = Path("./data")
@@ -95,10 +95,12 @@ def eval_collate(batch: list[dict]) -> dict:
     }
 
 
-def _confusion_matrix(pred: torch.Tensor, target: torch.Tensor, num_classes: int, ignore_index: int = 0) -> torch.Tensor:
+def _confusion_matrix(
+    pred: torch.Tensor, target: torch.Tensor, num_classes: int, ignore_index: int = 0
+) -> torch.Tensor:
     mask = target != ignore_index
     idx = num_classes * target[mask] + pred[mask]
-    return torch.bincount(idx, minlength=num_classes ** 2).reshape(num_classes, num_classes)
+    return torch.bincount(idx, minlength=num_classes**2).reshape(num_classes, num_classes)
 
 
 def build_model(num_classes: int) -> PointNetSeg:
@@ -112,10 +114,13 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "pointnet_seg.pt"))
     parser.add_argument("--reduction", type=str, default="max", choices=["max", "mean", "min"])
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -141,8 +146,7 @@ def main() -> None:
     model = torch.compile(model)
 
     print("Building dataset index …", flush=True)
-    index = PointCloudDataset(root=args.data_root, split="test", clip_len=1, stride=1,
-                              download=args.download).index
+    index = PointCloudDataset(root=args.data_root, split="test", clip_len=1, stride=1, download=args.download).index
     print(f"Evaluating on {len(index)} frames", flush=True)
 
     eval_ds = WithIdentifiers(EvalDataset(index, class_map))
@@ -190,7 +194,9 @@ def main() -> None:
             point_scores_list = [all_scores[i, :n] for i, n in enumerate(n_points_list)]
 
             point_eval.update(
-                point_scores_list, batch["scenario_id"], batch["timestep_id"],
+                point_scores_list,
+                batch["scenario_id"],
+                batch["timestep_id"],
             )
 
             frame_scores_gpu.append(torch.stack([s.max() for s in point_scores_list]))  # stays on GPU

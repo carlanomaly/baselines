@@ -19,20 +19,19 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
+from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
+from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.datasets.segmentation import SegmentationDataset
+from carlanomaly.evaluator import (
+    PixelEvaluator,
+    ScenarioEvaluator,
+    SensorEvaluator,
+    TimestepEvaluator,
+)
+from carlanomaly.index import ScenarioIndex
 from torch.utils.data import DataLoader, Dataset
 from torchvision.models.segmentation import deeplabv3_resnet50
 from tqdm import tqdm
-
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.rgb import RGBDataset
-from carlanomaly.datasets.segmentation import SegmentationDataset
-from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
-from carlanomaly.evaluator import (
-    PixelEvaluator,
-    SensorEvaluator,
-    TimestepEvaluator,
-    ScenarioEvaluator,
-)
 
 DEFAULT_DATA_ROOT = Path("./data")
 _HERE = Path(__file__).resolve().parent
@@ -65,15 +64,23 @@ class EvalDataset(Dataset):
     def __getitem__(self, idx: int) -> dict:
         rgb = self._rgb[idx].squeeze(0)
         rgb = F.interpolate(
-            rgb.unsqueeze(0), size=(TARGET_H, TARGET_W),
-            mode="bilinear", align_corners=False,
+            rgb.unsqueeze(0),
+            size=(TARGET_H, TARGET_W),
+            mode="bilinear",
+            align_corners=False,
         ).squeeze(0)
 
         seg = self._seg[idx]["semantic"].squeeze(0)  # (H, W) original res
-        seg = F.interpolate(
-            seg.float().unsqueeze(0).unsqueeze(0),
-            size=(TARGET_H, TARGET_W), mode="nearest",
-        ).squeeze(0).squeeze(0).long()
+        seg = (
+            F.interpolate(
+                seg.float().unsqueeze(0).unsqueeze(0),
+                size=(TARGET_H, TARGET_W),
+                mode="nearest",
+            )
+            .squeeze(0)
+            .squeeze(0)
+            .long()
+        )
         seg_labels = self._class_lut[seg]
 
         return {"rgb": rgb, "seg_labels": seg_labels}
@@ -93,10 +100,12 @@ def build_model(num_classes: int) -> torch.nn.Module:
     return model
 
 
-def _confusion_matrix(pred: torch.Tensor, target: torch.Tensor, num_classes: int, ignore_index: int = 0) -> torch.Tensor:
+def _confusion_matrix(
+    pred: torch.Tensor, target: torch.Tensor, num_classes: int, ignore_index: int = 0
+) -> torch.Tensor:
     mask = target != ignore_index
     idx = num_classes * target[mask] + pred[mask]
-    return torch.bincount(idx, minlength=num_classes ** 2).reshape(num_classes, num_classes)
+    return torch.bincount(idx, minlength=num_classes**2).reshape(num_classes, num_classes)
 
 
 def main() -> None:
@@ -106,10 +115,13 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "deeplabv3_r50_msp.pt"))
     parser.add_argument("--reduction", type=str, default="max", choices=["max", "mean", "min"])
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -135,8 +147,9 @@ def main() -> None:
     model = torch.compile(model)
 
     print("Building dataset index …", flush=True)
-    rgb_ds = RGBDataset(root=args.data_root, split="test", direction="front",
-                       clip_len=1, stride=1, download=args.download)
+    rgb_ds = RGBDataset(
+        root=args.data_root, split="test", direction="front", clip_len=1, stride=1, download=args.download
+    )
     print(f"Evaluating on {len(rgb_ds)} frames", flush=True)
 
     eval_ds = WithIdentifiers(EvalDataset(rgb_ds, class_map))
@@ -172,7 +185,9 @@ def main() -> None:
             pred_classes = logits.argmax(dim=1)  # stays on GPU
             seg_labels = batch["data"]["seg_labels"].to(device, non_blocking=True)
             conf += _confusion_matrix(
-                pred_classes.reshape(-1), seg_labels.reshape(-1), num_classes,
+                pred_classes.reshape(-1),
+                seg_labels.reshape(-1),
+                num_classes,
             )
 
             # MaxLogit anomaly score: negative max-over-classes logit

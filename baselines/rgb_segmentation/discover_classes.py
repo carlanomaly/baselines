@@ -93,15 +93,19 @@ def _unique_classes_in_batch(png_paths: list[str]) -> set[int]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     data_root = Path(args.data_root)
     if args.download:
         from carlanomaly.download import ensure_parts
+
         ensure_parts(data_root, ["base"])
 
     print("discover_classes.py starting", flush=True)
@@ -119,10 +123,7 @@ def main() -> None:
     print(f"Total: {len(all_paths):,} images\n", flush=True)
 
     batch_size = 200
-    batches = [
-        [str(p) for p in all_paths[i : i + batch_size]]
-        for i in range(0, len(all_paths), batch_size)
-    ]
+    batches = [[str(p) for p in all_paths[i : i + batch_size]] for i in range(0, len(all_paths), batch_size)]
 
     global_unique: set[int] = set()
     n_workers = 16

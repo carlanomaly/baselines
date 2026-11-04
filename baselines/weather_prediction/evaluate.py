@@ -23,16 +23,16 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
+from carlanomaly.datasets.weather import WeatherDataset
+from carlanomaly.evaluator import ScenarioEvaluator, TimestepEvaluator
+from carlanomaly.index import ScenarioIndex
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset
-from torchvision.io import read_image, ImageReadMode
-from torchvision.transforms.functional import resize, center_crop, normalize
+from torchvision.io import ImageReadMode, read_image
+from torchvision.transforms.functional import center_crop, normalize, resize
 from tqdm import tqdm
 
-from carlanomaly.index import ScenarioIndex
-from carlanomaly.datasets.weather import WeatherDataset
-from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
-from carlanomaly.evaluator import TimestepEvaluator, ScenarioEvaluator
 from baselines.weather_prediction.model import WeatherPredictor
 
 DEFAULT_DATA_ROOT = Path("./data")
@@ -41,7 +41,7 @@ CHECKPOINT_DIR = _HERE / "checkpoints"
 CKPT_PATH = CHECKPOINT_DIR / "weather_resnet18.pt"
 
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
-IMAGENET_STD  = [0.229, 0.224, 0.225]
+IMAGENET_STD = [0.229, 0.224, 0.225]
 
 
 class WeatherEvalPair(Dataset):
@@ -76,7 +76,8 @@ class WeatherEvalPair(Dataset):
 
         cached_path = (
             self._cache_root / rec.path.relative_to(self._data_root) / "rgb-front" / f"{frame:06d}.jpg"
-            if self._cache_root is not None else None
+            if self._cache_root is not None
+            else None
         )
         if cached_path is not None and cached_path.exists():
             img = read_image(str(cached_path), ImageReadMode.RGB).float().div_(255.0)
@@ -96,16 +97,26 @@ def main() -> None:
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--num-workers", type=int, default=16)
-    parser.add_argument("--cache-root", type=str, default=None,
-                        help="optional fast-storage cache of pre-resized 224x224 frames "
-                             "(see cache_images.py); falls back to the slow path if unset")
-    parser.add_argument("--stride", type=int, default=1,
-                        help="frame stride within each scenario; must match the stride "
-                             "used to build --cache-root if a cache is used")
-    parser.add_argument("--data-root", type=str, default=str(DEFAULT_DATA_ROOT),
-                        help="dataset root (contains train/ and test/); created on download")
-    parser.add_argument("--download", action="store_true",
-                        help="download missing dataset parts into --data-root first")
+    parser.add_argument(
+        "--cache-root",
+        type=str,
+        default=None,
+        help="optional fast-storage cache of pre-resized 224x224 frames "
+        "(see cache_images.py); falls back to the slow path if unset",
+    )
+    parser.add_argument(
+        "--stride",
+        type=int,
+        default=1,
+        help="frame stride within each scenario; must match the stride used to build --cache-root if a cache is used",
+    )
+    parser.add_argument(
+        "--data-root",
+        type=str,
+        default=str(DEFAULT_DATA_ROOT),
+        help="dataset root (contains train/ and test/); created on download",
+    )
+    parser.add_argument("--download", action="store_true", help="download missing dataset parts into --data-root first")
     args = parser.parse_args()
 
     device = torch.device(f"cuda:{args.gpu}" if torch.cuda.is_available() else "cpu")
@@ -118,9 +129,9 @@ def main() -> None:
         )
     ckpt = torch.load(CKPT_PATH, map_location="cpu", weights_only=False)
     target_cols: list[str] = ckpt["target_cols"]
-    target_idx: list[int]  = ckpt["target_idx"]
+    target_idx: list[int] = ckpt["target_idx"]
     target_mean: torch.Tensor = ckpt["target_mean"]
-    target_std: torch.Tensor  = ckpt["target_std"]
+    target_std: torch.Tensor = ckpt["target_std"]
     img_size: int = ckpt["img_size"]
 
     model = WeatherPredictor(n_outputs=len(target_cols))
@@ -136,8 +147,7 @@ def main() -> None:
         cache_root = None
 
     print("Building dataset index (test) …", flush=True)
-    weather_ds = WeatherDataset(root=data_root, split="test", clip_len=1, stride=args.stride,
-                               download=args.download)
+    weather_ds = WeatherDataset(root=data_root, split="test", clip_len=1, stride=args.stride, download=args.download)
     index = weather_ds.index
     print(f"Total frames: {len(index)}", flush=True)
 
@@ -196,8 +206,8 @@ def main() -> None:
     for sid, score in timestep_eval.max_per_scenario().items():
         scenario_eval.update(score, sid)
 
-    mse  = sum_se / n_normal
-    mae  = sum_ae / n_normal
+    mse = sum_se / n_normal
+    mae = sum_ae / n_normal
     rmse = mse.sqrt()
 
     print("\nRegression quality on normal test frames:")

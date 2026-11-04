@@ -10,9 +10,10 @@ import argparse
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
+import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -36,8 +37,7 @@ def load_rgb(frame_id: int) -> torch.Tensor:
     path = SCENARIO / "rgb-front" / f"{frame_id:06d}.jpg"
     img = Image.open(path).convert("RGB")
     arr = torch.from_numpy(np.array(img)).permute(2, 0, 1).float() / 255.0
-    return F.interpolate(arr.unsqueeze(0), size=(TARGET_H, TARGET_W),
-                         mode="bilinear", align_corners=False).squeeze(0)
+    return F.interpolate(arr.unsqueeze(0), size=(TARGET_H, TARGET_W), mode="bilinear", align_corners=False).squeeze(0)
 
 
 def to_np(t: torch.Tensor) -> np.ndarray:
@@ -50,11 +50,11 @@ def main() -> None:
     args = parser.parse_args()
 
     import pandas as pd
+
     scores_df = pd.read_feather(SCORES_PATH)
     sc_scores = scores_df[scores_df["scenario_id"] == str(SCENARIO)]
     feather_score = dict(zip(sc_scores["timestep_id"].values, sc_scores["score"].values))
 
-    device = torch.device("cpu")
     ckpt = torch.load(CHECKPOINT, map_location="cpu", weights_only=False)
     model = UNetFFP(context_frames=CONTEXT_FRAMES)
     sd = {k.removeprefix("_orig_mod."): v for k, v in ckpt["model_state_dict"].items()}
@@ -65,11 +65,15 @@ def main() -> None:
 
     fig = plt.figure(figsize=(2.2 * n_cols, 4.2))
     gs = gridspec.GridSpec(
-        2, n_cols,
+        2,
+        n_cols,
         figure=fig,
         hspace=0.08,
         wspace=0.04,
-        left=0.01, right=0.99, top=0.88, bottom=0.10,
+        left=0.01,
+        right=0.99,
+        top=0.88,
+        bottom=0.10,
     )
 
     row_labels = ["Observed", "FFP prediction"]
@@ -77,8 +81,9 @@ def main() -> None:
 
     with torch.no_grad():
         for col, fid in enumerate(DISPLAY_FRAMES):
-            context_frames = torch.stack([load_rgb(fid - CONTEXT_FRAMES + i)
-                                          for i in range(CONTEXT_FRAMES)])  # (T, 3, H, W)
+            context_frames = torch.stack(
+                [load_rgb(fid - CONTEXT_FRAMES + i) for i in range(CONTEXT_FRAMES)]
+            )  # (T, 3, H, W)
             context = context_frames.reshape(-1, TARGET_H, TARGET_W).unsqueeze(0)  # (1, 3T, H, W)
             target = load_rgb(fid)  # (3, H, W)
 
@@ -113,9 +118,11 @@ def main() -> None:
         pos = ax.get_position()
         y_center = (pos.y0 + pos.y1) / 2
         fig.text(
-            -0.01, y_center,
+            -0.01,
+            y_center,
             label,
-            va="center", ha="right",
+            va="center",
+            ha="right",
             fontsize=9,
             rotation=90,
             transform=fig.transFigure,
