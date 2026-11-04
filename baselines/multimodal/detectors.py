@@ -10,6 +10,12 @@ per-frame anomaly scores:
 - :func:`weather_change_frame_scores` — how far the logged weather vector has
   moved since the scenario's first timestep, in units of its per-column std on
   the train split (the multimodal baseline's weather detector).
+- :func:`run_weather_predictions` / :func:`weather_predicted_change_scores` —
+  the weather-prediction model's from-image weather estimate, and how much
+  that estimate has changed over the last frames (the default weather
+  detector; uses the image only).
+- :func:`run_vjepa_frame_scores` — V-JEPA 2 latent prediction error (for the
+  validation split; test scores are read from ``vjepa_prediction``'s cache).
 - :func:`run_weather_frame_scores` — normalized squared residual between the
   weather-prediction model's from-image weather estimate and the true weather
   vector (see ``baselines/weather_prediction/evaluate.py``); a real, non-oracle
@@ -21,6 +27,7 @@ sensor/observation score feathers of the other baselines.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
@@ -357,6 +364,126 @@ def weather_change_frame_scores(index: ScenarioIndex, scale: pd.Series) -> Dict[
         for fid, v in enumerate(np.sqrt((z ** 2).sum(axis=1)).to_numpy()[: rec.n_timesteps]):
             scores[(sid, fid)] = float(v)
     return scores
+
+
+@torch.no_grad()
+def run_weather_predictions(
+    index: ScenarioIndex,
+    ckpt: dict,
+    device: torch.device,
+    batch_size: int = 128,
+    num_workers: int = 8,
+    data_root: Path | str = ".",
+    cache_root: Optional[Path] = None,
+    desc: str = "weather-pred",
+) -> pd.DataFrame:
+    """The weather-prediction model's from-image weather estimate for every
+    frame of ``index``, one row per frame (``scenario_id``, ``timestep_id``,
+    then one column per target the model learned to vary, in units of the
+    train-split std). Uses only the image, never the logged weather.
+
+    Targets that are constant in training (e.g. ``dust_storm``) are dropped:
+    the model never saw them vary, so their prediction carries no signal.
+    """
+    target_cols = ckpt["target_cols"]
+    keep = [i for i, s in enumerate(ckpt["target_std"].tolist()) if s > 1e-6]
+    model = WeatherPredictor(n_outputs=len(target_cols))
+    state = {k.replace("_orig_mod.", ""): v for k, v in ckpt["model_state_dict"].items()}
+    model.load_state_dict(state)
+    model = model.to(device).eval()
+
+    weather_ds = WeatherDataset(index=index)
+    ds = WithIdentifiers(
+        WeatherEvalPair(index, weather_ds, ckpt["target_idx"], ckpt["img_size"], Path(data_root), cache_root)
+    )
+    loader = DataLoader(
+        ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
+        pin_memory=True, collate_fn=carlanomaly_collate_fn, persistent_workers=num_workers > 0,
+    )
+    sids: list[str] = []
+    fids: list[int] = []
+    preds: list[np.ndarray] = []
+    for batch in tqdm(loader, desc=desc, unit="batch"):
+        p = model(batch["data"]["rgb"].to(device, non_blocking=True)).float()[:, keep]
+        preds.append(p.cpu().numpy())
+        sids += list(batch["scenario_id"])
+        fids += [int(f) for f in batch["timesteps"][:, 0].tolist()]
+    out = pd.DataFrame(np.concatenate(preds), columns=[target_cols[i] for i in keep])
+    out.insert(0, "timestep_id", fids)
+    out.insert(0, "scenario_id", sids)
+    return out
+
+
+def weather_predicted_change_scores(
+    preds: pd.DataFrame, window: int, lag: int, segment_len: Optional[int] = None,
+) -> Dict[FrameKey, float]:
+    """How much the *predicted* weather has changed over the last ``lag`` frames:
+    the norm of the difference between the mean prediction of the last
+    ``window`` frames and that of the ``window`` frames ending ``lag`` frames
+    earlier (``0.0`` for the first ``lag`` frames). Causal.
+
+    Comparing smoothed predictions across a gap, rather than consecutive frames,
+    is what makes this work: a weather change in CarlAnomaly ramps over ~50
+    frames, so its per-frame step is far below the frame-to-frame jitter of the
+    prediction. ``preds`` is the output of :func:`run_weather_predictions`.
+    ``segment_len`` cuts each scenario into independent pieces of that length
+    (used to make the long train scenarios comparable to 300-frame test ones).
+    """
+    cols = [c for c in preds.columns if c not in ("scenario_id", "timestep_id")]
+    scores: Dict[FrameKey, float] = {}
+    for sid, g in preds.sort_values(["scenario_id", "timestep_id"]).groupby("scenario_id", sort=False):
+        p, fids = g[cols].to_numpy(np.float64), g["timestep_id"].to_numpy()
+        n = len(p) if segment_len is None else segment_len
+        for a in range(0, len(p) - n + 1, n):
+            seg = p[a:a + n]
+            c = np.vstack([np.zeros((1, seg.shape[1])), np.cumsum(seg, axis=0)])
+            hi = np.arange(1, n + 1)
+            lo = np.maximum(hi - window, 0)
+            mean = (c[hi] - c[lo]) / (hi - lo)[:, None]
+            s = np.zeros(n)
+            s[lag:] = np.linalg.norm(mean[lag:] - mean[:-lag], axis=1)
+            for fid, v in zip(fids[a:a + n], s):
+                scores[(sid, int(fid))] = float(v)
+    return scores
+
+
+@torch.no_grad()
+def run_vjepa_frame_scores(
+    index: ScenarioIndex,
+    ckpt: dict,
+    device: torch.device,
+    context_slices: int = 8,
+    reduction: str = "mean",
+    batch_size: int = 1,
+    num_workers: int = 4,
+    desc: str = "vjepa",
+) -> Dict[FrameKey, float]:
+    """V-JEPA 2 latent-prediction-error frame scores, exactly as
+    ``vjepa_prediction/evaluate.py`` computes them: ``index`` must hold clips
+    (``clip_len``/``stride`` as in that evaluation); frames scored by several
+    overlapping clips get the mean, frames without context are absent."""
+    from baselines.vjepa_prediction.evaluate import ClipDataset, clip_slice_scores
+    from baselines.vjepa_prediction.model import DEFAULT_PRETRAINED, build_model
+
+    model = build_model(ckpt.get("pretrained", DEFAULT_PRETRAINED))
+    model.predictor.load_state_dict({k.removeprefix("_orig_mod."): v for k, v in ckpt["model_state_dict"].items()})
+    model = model.to(device).eval()
+    ds = WithIdentifiers(ClipDataset(RGBDataset(index=index, direction="front"), model.config.crop_size))
+    loader = DataLoader(ds, batch_size=batch_size, shuffle=False, num_workers=num_workers,
+                        pin_memory=True, collate_fn=carlanomaly_collate_fn,
+                        prefetch_factor=1 if num_workers > 0 else None)
+    tubelet = model.config.tubelet_size
+    acc: Dict[FrameKey, list] = defaultdict(list)
+    for batch in tqdm(loader, desc=desc, unit="batch"):
+        videos = batch["data"]["video"].to(device, non_blocking=True)
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+            scores, targets = clip_slice_scores(model, videos, context_slices, reduction)
+        scores = scores.float().cpu()
+        for j, k in enumerate(targets):
+            for b, (sid, start) in enumerate(zip(batch["scenario_id"], batch["timesteps"][:, 0].tolist())):
+                for f in range(start + k * tubelet, start + (k + 1) * tubelet):
+                    acc[(sid, f)].append(float(scores[j, b]))
+    return {k: sum(v) / len(v) for k, v in acc.items()}
 
 
 @torch.no_grad()
