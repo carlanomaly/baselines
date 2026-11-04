@@ -8,12 +8,12 @@ Four per-frame detectors:
   read from that baseline's cached ``scores_sensor_*.feather`` rather than
   re-run here (see the module-level note below).
 - **temporal** — a learned temporal detector, normalized into ``[0, 1]``:
-  by default **V-JEPA 2** latent prediction error (``vjepa_prediction/``,
+  by default **V-JEPA 2** latent prediction error (``rgb_vjepa/``,
   fine-tuned predictor, mean over tokens; ``--temporal-detector vjepa``), or
   the earlier future-frame-prediction error (``frame_prediction/``,
   ``--temporal-detector ffp``). A temporal detector next to the spatial one,
   so the two learned channels are not redundant in what they can catch (see
-  ``vjepa_prediction/`` and ``rgb_mask2former/``'s READMEs). Neither can score
+  ``rgb_vjepa/`` and ``rgb_mask2former/``'s READMEs). Neither can score
   a scenario's leading frames (no context yet); those get a normalized score
   of ``0.0`` ("no signal") in the fused score.
 - **collision** — ``--collision-active-score`` (``2.0``) if any collision that
@@ -113,8 +113,8 @@ FFP_CKPT = _HERE.parent / "frame_prediction" / "checkpoints" / "unet_ffp.pt"
 WEATHER_CKPT = _HERE.parent / "weather_prediction" / "checkpoints" / "weather_resnet18.pt"
 MASK2FORMER_TEST_SCORES = _HERE.parent / "rgb_mask2former" / "scores_sensor_swinl_full_rba.feather"
 FFP_TEST_SCORES = _HERE.parent / "frame_prediction" / "scores_sensor.feather"
-VJEPA_CKPT = _HERE.parent / "vjepa_prediction" / "checkpoints" / "vjepa2_predictor.pt"
-VJEPA_TEST_SCORES = _HERE.parent / "vjepa_prediction" / "scores_sensor_indomain_mean.feather"
+VJEPA_CKPT = _HERE.parent / "rgb_vjepa" / "checkpoints" / "vjepa2_predictor.pt"
+VJEPA_TEST_SCORES = _HERE.parent / "rgb_vjepa" / "scores_sensor_indomain_mean.feather"
 OUT_DIR = _HERE
 
 
@@ -387,7 +387,7 @@ def main() -> None:
             raise SystemExit(
                 f"{what} not found: {p}\n"
                 f"The multimodal baseline reuses the checkpoints and cached test scores of "
-                f"rgb_mask2former, {'vjepa_prediction' if temporal == 'vjepa' else 'frame_prediction'} "
+                f"rgb_mask2former, {'rgb_vjepa' if temporal == 'vjepa' else 'frame_prediction'} "
                 f"and weather_prediction; train/evaluate those baselines first, or point the "
                 f"relevant --* flag elsewhere."
             )
@@ -716,7 +716,7 @@ def main() -> None:
         "seg_model": "rgb_mask2former (Mask2Former Swin-L, full-set) + " + args.mask2former_score,
         "temporal_detector": temporal,
         "temporal_model": (
-            f"vjepa_prediction (V-JEPA 2, fine-tuned predictor, {args.vjepa_reduction} over tokens)"
+            f"rgb_vjepa (V-JEPA 2, fine-tuned predictor, {args.vjepa_reduction} over tokens)"
             if temporal == "vjepa"
             else "frame_prediction (U-Net FFP)"
         ),

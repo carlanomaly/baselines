@@ -1,13 +1,13 @@
-"""Evaluate the PointNet baseline on the CarlAnomaly test set (LiDAR).
+"""Evaluate the segmentation baseline on the CarlAnomaly test set (front camera).
 
-For each point, the anomaly score is the **MaxLogit** score ``-max_c logits``
-(Hendrycks et al., 2022); higher means more anomalous. Point AUROC/AUPR/FPR95
-are pooled over every point in the test split (all frames, including anomaly-free
-ones), not averaged per frame. Frame-level score is max over all points (derived
-by the evaluator).
+For each pixel, the anomaly score is the **MaxLogit** score ``-max_c logits``
+(Hendrycks et al., 2022); higher means more anomalous. Pixel AUROC/AUPR/FPR95
+are pooled over every pixel in the test split (all frames, including anomaly-free
+ones), not averaged per frame. Frame-level score is derived as max over all
+pixels by the evaluator.
 
 Usage:
-    python baselines/lidar_segmentation/evaluate.py [--batch-size 8] [--gpu 0]
+    python baselines/rgb_deeplabv3/evaluate.py [--batch-size 16] [--gpu 0]
 """
 
 from __future__ import annotations
@@ -17,35 +17,39 @@ import json
 import pprint
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
 import torch
-from carlanomaly.datasets import WithIdentifiers
-from carlanomaly.datasets.pointcloud import PointCloudDataset
+import torch.nn.functional as F
+from carlanomaly.datasets import WithIdentifiers, carlanomaly_collate_fn
+from carlanomaly.datasets.rgb import RGBDataset
+from carlanomaly.datasets.segmentation import SegmentationDataset
 from carlanomaly.evaluator import (
-    PointEvaluator,
+    PixelEvaluator,
     ScenarioEvaluator,
     SensorEvaluator,
     TimestepEvaluator,
 )
 from carlanomaly.index import ScenarioIndex
 from torch.utils.data import DataLoader, Dataset
+from torchvision.models.segmentation import deeplabv3_resnet50
 from tqdm import tqdm
-
-from baselines.lidar_segmentation.model import PointNetSeg
 
 DEFAULT_DATA_ROOT = Path("./data")
 _HERE = Path(__file__).resolve().parent
 CHECKPOINT_DIR = _HERE / "checkpoints"
 
+TARGET_H, TARGET_W = 540, 960
+ORIG_H, ORIG_W = 1080, 1920
+
 
 class EvalDataset(Dataset):
-    """Wraps pointcloud + segmentation labels for evaluation. Anomaly labels
-    are loaded by the evaluators themselves."""
+    """Wraps RGB + segmentation for evaluation. Anomaly labels are loaded by
+    the evaluators themselves."""
 
-    def __init__(self, index: ScenarioIndex, class_map: dict[int, int]) -> None:
-        self._index = index
-        lut = np.zeros(256, dtype=np.int64)
+    def __init__(self, rgb_ds: RGBDataset, class_map: dict[int, int]) -> None:
+        self._index = rgb_ds.index
+        self._rgb = rgb_ds
+        self._seg = SegmentationDataset(index=self._index, direction="front", download=False)
+        lut = torch.zeros(256, dtype=torch.long)
         for orig, contiguous in class_map.items():
             lut[int(orig)] = contiguous
         self._class_lut = lut
@@ -58,41 +62,42 @@ class EvalDataset(Dataset):
         return len(self._index)
 
     def __getitem__(self, idx: int) -> dict:
-        rec, _ = self._index[idx]
-        frame_id = self._index.timesteps_for(idx)[0]
+        rgb = self._rgb[idx].squeeze(0)
+        rgb = F.interpolate(
+            rgb.unsqueeze(0),
+            size=(TARGET_H, TARGET_W),
+            mode="bilinear",
+            align_corners=False,
+        ).squeeze(0)
 
-        pc_path = rec.path / "pointclouds" / f"{frame_id:06d}.feather"
-        df = pd.read_feather(pc_path, columns=["x", "y", "z", "object_tag"])
-        pts = torch.from_numpy(df[["x", "y", "z"]].values.astype(np.float32))  # (N, 3)
-        seg_labels = torch.from_numpy(self._class_lut[df["object_tag"].values.astype(np.int64)])
+        seg = self._seg[idx]["semantic"].squeeze(0)  # (H, W) original res
+        seg = (
+            F.interpolate(
+                seg.float().unsqueeze(0).unsqueeze(0),
+                size=(TARGET_H, TARGET_W),
+                mode="nearest",
+            )
+            .squeeze(0)
+            .squeeze(0)
+            .long()
+        )
+        seg_labels = self._class_lut[seg]
 
-        return {"pts": pts, "seg_labels": seg_labels, "n_points": len(pts)}
+        return {"rgb": rgb, "seg_labels": seg_labels}
 
 
-def eval_collate(batch: list[dict]) -> dict:
-    """Pad variable-length point clouds to the max length in the batch."""
-    data = [b["data"] for b in batch]
-    max_n = max(d["n_points"] for d in data)
-    B = len(batch)
+_REDUCE = {
+    "max": lambda x: x.amax(dim=(-1, -2)),
+    "mean": lambda x: x.mean(dim=(-1, -2)),
+    "min": lambda x: x.amin(dim=(-1, -2)),
+}
 
-    pts_padded = torch.zeros(B, max_n, 3)
-    seg_labels_padded = torch.zeros(B, max_n, dtype=torch.long)
-    mask = torch.zeros(B, max_n, dtype=torch.bool)
 
-    for i, d in enumerate(data):
-        n = d["n_points"]
-        pts_padded[i, :n] = d["pts"]
-        seg_labels_padded[i, :n] = d["seg_labels"]
-        mask[i, :n] = True
-
-    return {
-        "pts": pts_padded,
-        "seg_labels": seg_labels_padded,
-        "mask": mask,
-        "scenario_id": [b["scenario_id"] for b in batch],
-        "timestep_id": [int(b["timesteps"][0]) for b in batch],
-        "n_points": [d["n_points"] for d in data],
-    }
+def build_model(num_classes: int) -> torch.nn.Module:
+    model = deeplabv3_resnet50(weights=None, aux_loss=True)
+    model.classifier[4] = torch.nn.Conv2d(256, num_classes, kernel_size=1)
+    model.aux_classifier[4] = torch.nn.Conv2d(256, num_classes, kernel_size=1)
+    return model
 
 
 def _confusion_matrix(
@@ -103,16 +108,12 @@ def _confusion_matrix(
     return torch.bincount(idx, minlength=num_classes**2).reshape(num_classes, num_classes)
 
 
-def build_model(num_classes: int) -> PointNetSeg:
-    return PointNetSeg(num_classes, input_dim=3)
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=8)
-    parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "pointnet_seg.pt"))
+    parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "deeplabv3_r50_msp.pt"))
     parser.add_argument("--reduction", type=str, default="max", choices=["max", "mean", "min"])
     parser.add_argument(
         "--data-root",
@@ -146,25 +147,28 @@ def main() -> None:
     model = torch.compile(model)
 
     print("Building dataset index …", flush=True)
-    index = PointCloudDataset(root=args.data_root, split="test", clip_len=1, stride=1, download=args.download).index
-    print(f"Evaluating on {len(index)} frames", flush=True)
+    rgb_ds = RGBDataset(
+        root=args.data_root, split="test", direction="front", clip_len=1, stride=1, download=args.download
+    )
+    print(f"Evaluating on {len(rgb_ds)} frames", flush=True)
 
-    eval_ds = WithIdentifiers(EvalDataset(index, class_map))
+    eval_ds = WithIdentifiers(EvalDataset(rgb_ds, class_map))
     loader = DataLoader(
         eval_ds,
         batch_size=args.batch_size,
         shuffle=False,
         num_workers=args.num_workers,
         pin_memory=True,
-        collate_fn=eval_collate,
+        collate_fn=carlanomaly_collate_fn,
         prefetch_factor=6,
         persistent_workers=True,
     )
 
-    point_eval = PointEvaluator()
-    sensor_eval = SensorEvaluator(sensor="lidar")
+    pixel_eval = PixelEvaluator(sensor="front")
+    sensor_eval = SensorEvaluator(sensor="front")
     timestep_eval = TimestepEvaluator()
     scenario_eval = ScenarioEvaluator()
+    reduce = _REDUCE[args.reduction]
     conf = torch.zeros(num_classes, num_classes, dtype=torch.long, device=device)
     frame_scores_gpu: list[torch.Tensor] = []  # deferred to one D2H after the loop
     frame_sids: list[str] = []
@@ -172,36 +176,36 @@ def main() -> None:
 
     with torch.no_grad():
         for batch in tqdm(loader, desc="Evaluating", unit="batch"):
-            pts = batch["pts"].to(device, non_blocking=True)
-            mask = batch["mask"].to(device, non_blocking=True)
-            n_points_list = batch["n_points"]
+            images = batch["data"]["rgb"].to(device, non_blocking=True)
+            scenario_ids = batch["scenario_id"]
+            timestep_ids = batch["timesteps"][:, 0].tolist()
 
-            logits = model(pts, pad_mask=mask)  # (B, N_max, C)
+            logits = model(images)["out"]  # (B, C, H_small, W_small)
 
-            pred_classes = logits.argmax(dim=2)  # stays on GPU
-            seg_labels = batch["seg_labels"].to(device, non_blocking=True)
+            pred_classes = logits.argmax(dim=1)  # stays on GPU
+            seg_labels = batch["data"]["seg_labels"].to(device, non_blocking=True)
             conf += _confusion_matrix(
-                pred_classes[mask].reshape(-1),
-                seg_labels[mask].reshape(-1),
+                pred_classes.reshape(-1),
+                seg_labels.reshape(-1),
                 num_classes,
             )
 
             # MaxLogit anomaly score: negative max-over-classes logit
             # (higher = more anomalous).
-            all_scores = -logits.amax(dim=2)  # (B, N_max), kept on-device
+            pixel_scores_small = -logits.amax(dim=1)  # (B, H_small, W_small)
 
-            # Unpad to variable-length per-frame score tensors
-            point_scores_list = [all_scores[i, :n] for i, n in enumerate(n_points_list)]
+            pixel_scores = F.interpolate(
+                pixel_scores_small.unsqueeze(1),
+                size=(ORIG_H, ORIG_W),
+                mode="bilinear",
+                align_corners=False,
+            ).squeeze(1)
 
-            point_eval.update(
-                point_scores_list,
-                batch["scenario_id"],
-                batch["timestep_id"],
-            )
+            pixel_eval.update(pixel_scores, scenario_ids, timestep_ids)
 
-            frame_scores_gpu.append(torch.stack([s.max() for s in point_scores_list]))  # stays on GPU
-            frame_sids.extend(batch["scenario_id"])
-            frame_fids.extend(batch["timestep_id"])
+            frame_scores_gpu.append(reduce(pixel_scores))  # stays on GPU
+            frame_sids.extend(scenario_ids)
+            frame_fids.extend(timestep_ids)
 
     frame_scores = torch.cat(frame_scores_gpu).cpu().tolist()  # one D2H for all batches
     sensor_eval.update(frame_scores, frame_sids, frame_fids)
@@ -211,7 +215,7 @@ def main() -> None:
         scenario_eval.update(score, sid)
 
     results = {
-        "point": point_eval.compute(),
+        "pixel": pixel_eval.compute(),
         "sensor": sensor_eval.compute(),
         "timestep": timestep_eval.compute(),
         "scenario": scenario_eval.compute(),
@@ -226,14 +230,14 @@ def main() -> None:
     }
 
     print("\n" + "=" * 60)
-    print("PointNet (MaxLogit) Baseline Results")
+    print("Segmentation (MaxLogit) Baseline Results")
     print("=" * 60)
     pprint.pprint(results, width=80)
 
     out_path = _HERE / "results.json"
     with open(out_path, "w") as f:
         json.dump(results, f, indent=2)
-    print(f"\nResults saved to {out_path}", flush=True)
+    print(f"\nResults saved to {out_path}")
 
     out_dir = _HERE
     sensor_eval.to_dataframe().to_feather(out_dir / "scores_sensor.feather")

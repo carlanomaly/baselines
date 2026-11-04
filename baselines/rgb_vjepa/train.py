@@ -8,7 +8,7 @@ driving. The train split is scenario-disjoint from every other baseline's
 validation carve-out (see ``_split_by_scenario``).
 
 Usage:
-    python baselines/vjepa_prediction/train.py --gpu 0 --data-root carlanomaly
+    python baselines/rgb_vjepa/train.py --gpu 0 --data-root carlanomaly
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ from torch.utils.data import DataLoader, Subset
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
-from baselines.vjepa_prediction.evaluate import ClipDataset
-from baselines.vjepa_prediction.model import DEFAULT_PRETRAINED, build_model, n_slices_for, slice_masks
+from baselines.rgb_vjepa.evaluate import ClipDataset
+from baselines.rgb_vjepa.model import DEFAULT_PRETRAINED, build_model, n_slices_for, slice_masks
 
 DEFAULT_DATA_ROOT = Path("./data")
 _HERE = Path(__file__).resolve().parent

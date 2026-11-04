@@ -1,7 +1,7 @@
 """Train Mask2Former for semantic segmentation on CarlAnomaly (front camera).
 
 This is ordinary closed-set supervised training — the same task the
-``rgb_segmentation`` baseline solves with DeepLabV3. No anomaly data and no
+``rgb_deeplabv3`` baseline solves with DeepLabV3. No anomaly data and no
 outlier exposure are involved: RbA (see ``model.py`` and ``evaluate.py``) is an
 inference-time score applied afterwards.
 
@@ -38,9 +38,9 @@ from baselines.rgb_mask2former.model import DEFAULT_PRETRAINED, build_model, sem
 
 DEFAULT_DATA_ROOT = Path("./data")
 _HERE = Path(__file__).resolve().parent
-# Shared with rgb_segmentation / lidar_segmentation so all baselines score the
+# Shared with rgb_deeplabv3 so all segmentation baselines score the
 # same class set (29 contiguous classes, 0 = void/ignore).
-CLASS_MAP_PATH = _HERE.parent / "rgb_segmentation" / "class_map.json"
+CLASS_MAP_PATH = _HERE.parent / "rgb_deeplabv3" / "class_map.json"
 CHECKPOINT_DIR = _HERE / "checkpoints"
 
 TARGET_H, TARGET_W = 540, 960
@@ -52,7 +52,7 @@ IGNORE_INDEX = 0
 class SegTrainDataset(Dataset):
     """RGB + semantic pairs, resized and class-remapped.
 
-    Same as ``rgb_segmentation``'s, plus the ImageNet normalization Mask2Former
+    Same as ``rgb_deeplabv3``'s, plus the ImageNet normalization Mask2Former
     expects (``RGBDataset`` already yields ``[0, 1]`` floats).
     """
 
@@ -131,7 +131,7 @@ def _confusion_matrix(
 
 
 def _split_by_scenario(index: ScenarioIndex, val_fraction: float, seed: int = 42) -> tuple[list[int], list[int]]:
-    """Scenario-level split, identical to ``rgb_segmentation/train.py``.
+    """Scenario-level split, identical to ``rgb_deeplabv3/train.py``.
 
     ``multimodal/evaluate.py`` rebuilds this same split to calibrate its
     normalization bounds, so the fraction and seed must not drift from the

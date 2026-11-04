@@ -4,7 +4,7 @@ For each pixel the anomaly score defaults to **RbA** (Nayal et al., ICCV 2023),
 ``-Σ_k tanh f_k``, where ``f_k`` is Mask2Former's per-pixel score for known
 class ``k``; higher means more anomalous. ``--score maxlogit`` applies the older
 MaxLogit rule to the same semantic map, which — together with
-``rgb_segmentation``'s DeepLabV3 numbers — separates the effect of the backbone
+``rgb_deeplabv3``'s DeepLabV3 numbers — separates the effect of the backbone
 from the effect of the scoring rule.
 
 ``--zero-shot`` scores with the published Cityscapes weights instead of a

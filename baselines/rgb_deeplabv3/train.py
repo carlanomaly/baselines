@@ -1,7 +1,7 @@
 """Train a DeepLabV3-ResNet50 for semantic segmentation on CarlAnomaly (front camera).
 
 Usage:
-    python baselines/rgb_segmentation/train.py [--epochs 1] [--batch-size 16] [--lr 1e-4] [--gpu 0]
+    python baselines/rgb_deeplabv3/train.py [--epochs 1] [--batch-size 16] [--lr 1e-4] [--gpu 0]
 """
 
 from __future__ import annotations

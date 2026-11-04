@@ -15,7 +15,7 @@ per-frame anomaly scores:
   that estimate has changed over the last frames (the default weather
   detector; uses the image only).
 - :func:`run_vjepa_frame_scores` — V-JEPA 2 latent prediction error (for the
-  validation split; test scores are read from ``vjepa_prediction``'s cache).
+  validation split; test scores are read from ``rgb_vjepa``'s cache).
 - :func:`run_weather_frame_scores` — normalized squared residual between the
   weather-prediction model's from-image weather estimate and the true weather
   vector (see ``baselines/weather_prediction/evaluate.py``); a real, non-oracle
@@ -135,7 +135,7 @@ def run_seg_frame_scores(
         images = batch["data"]["rgb"].to(device, non_blocking=True)
         logits = model(images)["out"]  # (B, C, h, w)
         # MaxLogit anomaly score: negative max-over-classes logit (higher = more
-        # anomalous), matching the standalone rgb_segmentation baseline.
+        # anomalous), matching the standalone rgb_deeplabv3 baseline.
         pixel_scores = -logits.amax(dim=1)  # (B, h, w)
         frame = pixel_scores.amax(dim=(-1, -2)).cpu().tolist()  # (B,)
         timestep_ids = batch["timesteps"][:, 0].tolist()
@@ -492,11 +492,11 @@ def run_vjepa_frame_scores(
     desc: str = "vjepa",
 ) -> dict[FrameKey, float]:
     """V-JEPA 2 latent-prediction-error frame scores, exactly as
-    ``vjepa_prediction/evaluate.py`` computes them: ``index`` must hold clips
+    ``rgb_vjepa/evaluate.py`` computes them: ``index`` must hold clips
     (``clip_len``/``stride`` as in that evaluation); frames scored by several
     overlapping clips get the mean, frames without context are absent."""
-    from baselines.vjepa_prediction.evaluate import ClipDataset, clip_slice_scores
-    from baselines.vjepa_prediction.model import DEFAULT_PRETRAINED, build_model
+    from baselines.rgb_vjepa.evaluate import ClipDataset, clip_slice_scores
+    from baselines.rgb_vjepa.model import DEFAULT_PRETRAINED, build_model
 
     model = build_model(ckpt.get("pretrained", DEFAULT_PRETRAINED))
     model.predictor.load_state_dict({k.removeprefix("_orig_mod."): v for k, v in ckpt["model_state_dict"].items()})

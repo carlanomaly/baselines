@@ -11,11 +11,11 @@ one-vs-all classifiers and calls a pixel anomalous when *every* known class
 rejects it. Unlike most SMIYC leaderboard entries, the variant used here needs
 no outlier supervision — it is an inference-time score on top of an ordinary
 closed-set segmentation model, so training is exactly the same supervised task
-the ``rgb_segmentation`` baseline solves.
+the ``rgb_deeplabv3`` baseline solves.
 
 ``maxlogit_score`` applies the older MaxLogit rule to the same semantic map, so
 one trained model fills both columns of a backbone × scoring-rule comparison
-against ``rgb_segmentation``'s DeepLabV3.
+against ``rgb_deeplabv3``'s DeepLabV3.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ import torch.nn.functional as F
 from transformers import Mask2FormerForUniversalSegmentation
 
 # Cityscapes-pretrained Mask2Former. Swin-T is ~ResNet-50 scale (the closest
-# available match to rgb_segmentation's DeepLabV3-ResNet50, since HuggingFace
+# available match to rgb_deeplabv3's DeepLabV3-ResNet50, since HuggingFace
 # publishes no ResNet-50 Mask2Former); Swin-L is the headline backbone.
 #
 # NOTE: swin-base-IN21k is deliberately NOT used despite being RbA's own choice.
@@ -109,7 +109,7 @@ def rba_from_map(sem: torch.Tensor) -> torch.Tensor:
 def maxlogit_from_map(sem: torch.Tensor) -> torch.Tensor:
     """MaxLogit anomaly score ``(B, H, W)``; higher = more anomalous.
 
-    The rule ``rgb_segmentation`` applies to DeepLabV3, transplanted onto
+    The rule ``rgb_deeplabv3`` applies to DeepLabV3, transplanted onto
     Mask2Former's semantic map. Note the map is a probability-like quantity in
     ``[0, 1]`` rather than an unbounded logit; AUROC/AUPR/FPR95 are rank-based,
     so the bounded range is immaterial to the metrics.

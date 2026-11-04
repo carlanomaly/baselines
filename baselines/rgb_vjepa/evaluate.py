@@ -11,7 +11,7 @@ per-token map upsampled to full resolution would be a blur at the wrong scale
 rather than a localization. See the module docstring of ``model.py``.
 
 Usage:
-    python baselines/vjepa_prediction/evaluate.py --gpu 0 --data-root carlanomaly --zero-shot
+    python baselines/rgb_vjepa/evaluate.py --gpu 0 --data-root carlanomaly --zero-shot
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from torch.utils.data import DataLoader, Dataset
 from torchvision.transforms.functional import normalize
 from tqdm import tqdm
 
-from baselines.vjepa_prediction.model import (
+from baselines.rgb_vjepa.model import (
     DEFAULT_PRETRAINED,
     REDUCTIONS,
     build_model,
@@ -165,7 +165,7 @@ def main() -> None:
         if not ckpt_path.exists():
             raise SystemExit(
                 f"Checkpoint not found: {ckpt_path}\n"
-                f"The vjepa_prediction baseline has no published checkpoint — train "
+                f"The rgb_vjepa baseline has no published checkpoint — train "
                 f"it with train.py, or pass --zero-shot to use V-JEPA 2's own predictor."
             )
         ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
