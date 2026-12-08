@@ -165,8 +165,8 @@ def main() -> None:
         if not ckpt_path.exists():
             raise SystemExit(
                 f"Checkpoint not found: {ckpt_path}\n"
-                f"The rgb_vjepa baseline has no published checkpoint — train "
-                f"it with train.py, or pass --zero-shot to use V-JEPA 2's own predictor."
+                f"Fetch it with ./download_checkpoints.sh, train it with train.py, "
+                f"or pass --zero-shot to use V-JEPA 2's own predictor."
             )
         ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         pretrained = ckpt.get("pretrained", pretrained)

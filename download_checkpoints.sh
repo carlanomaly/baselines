@@ -11,8 +11,9 @@
 # Usage:
 #   ./download_checkpoints.sh
 #
-# Note: rgb_mask2former, rgb_vjepa and weather_prediction have no
-# published checkpoint yet — train them locally.
+# These are the checkpoints behind the paper's results. multimodal has no
+# weights of its own: it reuses the rgb_mask2former, rgb_vjepa,
+# frame_prediction and weather_prediction checkpoints.
 
 set -euo pipefail
 
@@ -27,6 +28,9 @@ CKPTS=(
   "rgb_deeplabv3:deeplabv3_r50_msp.pt"
   "frame_prediction:unet_ffp.pt"
   "lidar_panoptic:mask4former.pt"
+  "rgb_mask2former:mask2former_swin_l_full.pt"
+  "rgb_vjepa:vjepa2_predictor.pt"
+  "weather_prediction:weather_resnet18.pt"
 )
 
 # Print the remote Content-Length in bytes, or nothing if unavailable.

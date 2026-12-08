@@ -123,9 +123,7 @@ def main() -> None:
 
     if not CKPT_PATH.exists():
         raise SystemExit(
-            f"Checkpoint not found: {CKPT_PATH}\n"
-            f"The weather baseline has no published checkpoint — train it with "
-            f"train.py first."
+            f"Checkpoint not found: {CKPT_PATH}\nFetch it with ./download_checkpoints.sh or train it with train.py."
         )
     ckpt = torch.load(CKPT_PATH, map_location="cpu", weights_only=False)
     target_cols: list[str] = ckpt["target_cols"]

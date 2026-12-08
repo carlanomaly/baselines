@@ -216,8 +216,8 @@ def main() -> None:
         if not ckpt_path.exists():
             raise SystemExit(
                 f"Checkpoint not found: {ckpt_path}\n"
-                f"The rgb_mask2former baseline has no published checkpoint — train it "
-                f"with train.py first, or pass --zero-shot to score with Cityscapes weights."
+                f"Fetch it with ./download_checkpoints.sh, train it with train.py, "
+                f"or pass --zero-shot to score with Cityscapes weights."
             )
         print(f"Loading checkpoint from {ckpt_path}", flush=True)
         ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)

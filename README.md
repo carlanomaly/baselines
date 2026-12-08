@@ -75,18 +75,19 @@ python baselines/multimodal/evaluate.py              # last: reuses the scores o
 
 ## Train
 
-`download_checkpoints.sh` provides the weights for `rgb_deeplabv3`, `frame_prediction` and
-`lidar_panoptic`. Train the others yourself; each `train.py` saves its checkpoint where
-`evaluate.py` looks for it, and the Mask2Former defaults reproduce the paper's checkpoint:
+You only need this to retrain a model: `download_checkpoints.sh` already fetches the weights behind
+the paper's results for every baseline. Each `train.py` saves its checkpoint where `evaluate.py`
+looks for it, replacing the downloaded one:
 
 ```bash
+python baselines/rgb_deeplabv3/train.py --gpu 0
 python baselines/rgb_mask2former/train.py --gpu 0     # ~11 h on one GPU; --stride 10 for a quick run
 python baselines/rgb_vjepa/train.py --gpu 0
+python baselines/frame_prediction/train.py --gpu 0    # or torchrun --nproc_per_node=4 ... for several GPUs
 python baselines/weather_prediction/train.py --gpu 0
 ```
 
-`rgb_deeplabv3` and `frame_prediction` can be retrained the same way; `frame_prediction` also runs
-on several GPUs with `torchrun --nproc_per_node=4 baselines/frame_prediction/train.py`. Every
+The Mask4Former checkpoint for `lidar_panoptic` was trained outside this repository. Every
 `train.py` holds out the same 5% of the training drives for validation, and `multimodal`
 calibrates on exactly those, so keep the default `--val-fraction`.
 
