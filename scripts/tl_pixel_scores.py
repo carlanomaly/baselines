@@ -26,8 +26,8 @@ from torchvision.models.segmentation import deeplabv3_resnet50
 from tqdm import tqdm
 
 DATA_ROOT = Path("./carlanomaly")
-CKPT_PATH = DATA_ROOT / "baselines" / "rgb_segmentation" / "checkpoints" / "deeplabv3_r50_msp.pt"
-OUT_DIR = DATA_ROOT / "baselines" / "rgb_segmentation"
+CKPT_PATH = DATA_ROOT / "baselines" / "rgb_deeplabv3" / "checkpoints" / "deeplabv3_r50_msp.pt"
+OUT_DIR = DATA_ROOT / "baselines" / "rgb_deeplabv3"
 TL_CLASS = 7  # TrafficLight
 POLE_CLASS = 6  # Pole (attached to traffic light)
 TL_CLASSES = {TL_CLASS, POLE_CLASS}

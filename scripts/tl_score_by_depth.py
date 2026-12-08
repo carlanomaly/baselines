@@ -18,7 +18,7 @@ from PIL import Image
 from tqdm import tqdm
 
 DATA_ROOT = Path("./carlanomaly")
-OUT_DIR = DATA_ROOT / "baselines" / "rgb_segmentation"
+OUT_DIR = DATA_ROOT / "baselines" / "rgb_deeplabv3"
 FEATHER = OUT_DIR / "tl_pixel_scores.feather"
 
 FILTER_TYPE = "traffic-light-flicker"  # None = all TL anomaly types

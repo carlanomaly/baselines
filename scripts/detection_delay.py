@@ -25,7 +25,7 @@ Method, per baseline and per swept target FPR:
        which would bias delay optimistically low) and median/p90 delay
        among the detected, both overall and per anomaly type.
 
-A baseline that doesn't score every timestep (frame_prediction/vjepa_prediction
+A baseline that doesn't score every timestep (frame_prediction/rgb_vjepa
 leave each scenario's leading context frames unscored) can have its onset
 estimate shifted later by a few hundred ms if the true onset falls in that
 gap -- this is a real, small, documented limitation, not a bug (see the
@@ -55,12 +55,11 @@ BASELINES_ROOT = _HERE.parent / "baselines"
 # CVD-safe order; V-JEPA2's two reductions share one hue (composite-encoded by
 # linestyle) rather than spending a 9th hue slot.
 METHODS = [
-    ("DeepLabV3 (MaxLogit)", "rgb_segmentation/scores_timestep.feather", "#2a78d6", "-"),
+    ("DeepLabV3 (MaxLogit)", "rgb_deeplabv3/scores_timestep.feather", "#2a78d6", "-"),
     ("Mask2Former (RbA)", "rgb_mask2former/scores_timestep_swinl_full_rba.feather", "#eb6834", "-"),
     ("FFP (U-Net)", "frame_prediction/scores_timestep.feather", "#1baf7a", "-"),
-    ("V-JEPA2 (mean)", "vjepa_prediction/scores_timestep_indomain_mean.feather", "#eda100", "-"),
-    ("V-JEPA2 (max)", "vjepa_prediction/scores_timestep_indomain_max.feather", "#eda100", "--"),
-    ("LiDAR Segmentation", "lidar_segmentation/scores_timestep.feather", "#e87ba4", "-"),
+    ("V-JEPA2 (mean)", "rgb_vjepa/scores_timestep_indomain_mean.feather", "#eda100", "-"),
+    ("V-JEPA2 (max)", "rgb_vjepa/scores_timestep_indomain_max.feather", "#eda100", "--"),
     ("LiDAR Panoptic (Mask4Former)", "lidar_panoptic/scores_timestep.feather", "#008300", "-"),
     ("Weather Prediction", "weather_prediction/scores_timestep.feather", "#4a3aa7", "-"),
     ("Multimodal (fused)", "multimodal/scores_timestep.feather", "#e34948", "-"),
@@ -166,7 +165,7 @@ def main() -> None:
     fig, ax = plt.subplots(1, 1, figsize=(4.4, 3.4))
 
     # Excluded from the plot only -- the CSV above still has all methods.
-    PLOT_EXCLUDE = {"V-JEPA2 (mean)", "LiDAR Segmentation", "Weather Prediction"}
+    PLOT_EXCLUDE = {"V-JEPA2 (mean)", "Weather Prediction"}
 
     ms_min, ms_max = 2.0, 7.0  # marker size range across the swept FPR
     fpr_lo, fpr_hi = np.log(TARGET_FPRS.min()), np.log(TARGET_FPRS.max())

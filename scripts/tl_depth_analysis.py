@@ -20,7 +20,7 @@ from scipy.stats import gaussian_kde, mannwhitneyu
 from tqdm import tqdm
 
 DATA_ROOT = Path("./carlanomaly")
-OUT_DIR = DATA_ROOT / "baselines" / "rgb_segmentation"
+OUT_DIR = DATA_ROOT / "baselines" / "rgb_deeplabv3"
 
 TL_CLASS = 7
 POLE_CLASS = 6

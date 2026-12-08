@@ -11,7 +11,7 @@
 # Usage:
 #   ./download_checkpoints.sh
 #
-# Note: rgb_mask2former, vjepa_prediction and weather_prediction have no
+# Note: rgb_mask2former, rgb_vjepa and weather_prediction have no
 # published checkpoint yet — train them locally.
 
 set -euo pipefail
@@ -24,8 +24,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # method  ->  checkpoint filename
 CKPTS=(
-  "rgb_segmentation:deeplabv3_r50_msp.pt"
-  "lidar_segmentation:pointnet_seg.pt"
+  "rgb_deeplabv3:deeplabv3_r50_msp.pt"
   "frame_prediction:unet_ffp.pt"
   "lidar_panoptic:mask4former.pt"
 )
