@@ -1,139 +1,132 @@
-# CarlAnomaly — Baselines
+<div align="center">
 
-Baseline anomaly-detection methods for the **CarlAnomaly** benchmark (multimodal
-anomaly detection for autonomous driving, built on CARLA simulator data).
+# CarlAnomaly Baselines
 
-> **Baseline code only.** This repository depends on the
-> [`carlanomaly`](https://github.com/carlanomaly/devkit) data-loading /
-> evaluation framework and the CarlAnomaly dataset, neither of which is included
-> here.
+**Training and evaluation code for the anomaly detectors in the CarlAnomaly paper.**
 
-## Reproduce
+[![arXiv](https://img.shields.io/badge/arXiv-2612.06583-b31b1b.svg?logo=arxiv&logoColor=white)](https://arxiv.org/abs/2612.06583)
+[![WACV 2027](https://img.shields.io/badge/WACV-2027-1f4e79.svg)](#citation)
+[![Website](https://img.shields.io/badge/website-carlanomaly.de-0a7d6c.svg)](https://carlanomaly.de)
+[![Dev kit](https://img.shields.io/badge/built%20on-carlanomaly%20devkit-4a6fa5.svg)](https://github.com/carlanomaly/devkit)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776ab.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-ee4c2c.svg?logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-```bash
-# 1. Install the dev kit + baseline deps, and the baselines package itself.
-pip install -r requirements.txt
-pip install -e .
+<img src="assets/evaluation-levels.png" alt="CarlAnomaly evaluates anomaly detectors at four levels: samples (pixels or LiDAR points), sensors, timesteps and whole scenarios" width="100%">
 
-# 2. Fetch the pretrained checkpoints into baselines/<method>/checkpoints/.
-./download_checkpoints.sh
+</div>
 
-# 3. Evaluate. --download fetches the dataset parts the script needs into ./data.
-python baselines/rgb_deeplabv3/evaluate.py --gpu 0 --download
-```
+## What is this?
 
-Run every script from the repository root.
+[CarlAnomaly](https://carlanomaly.de) is a benchmark for multimodal anomaly detection in autonomous
+driving, recorded in the CARLA simulator. This repository contains the baselines from the paper:
+detectors that are trained on normal drives only and then score the test drives at the four levels
+shown above. Dataset loading and evaluation come from the
+[dev kit](https://github.com/carlanomaly/devkit), so the numbers are computed exactly as for any
+other method on the benchmark.
 
-### Data
+| Baseline | Input | Anomaly score | Sample | Sensor | Timestep | Scenario |
+|---|---|---|:-:|:-:|:-:|:-:|
+| [`rgb_deeplabv3`](baselines/rgb_deeplabv3) | front camera | DeepLabV3 segmentation, MaxLogit | 79.1 | 48.9 | 42.4 | 48.8 |
+| [`rgb_mask2former`](baselines/rgb_mask2former) | front camera | Mask2Former segmentation, RbA | 42.4 | 64.4 | 58.8 | 58.4 |
+| [`lidar_panoptic`](baselines/lidar_panoptic) | LiDAR (2 scans) | Mask4Former segmentation, MaxLogit | 56.6 | 48.4 | 48.8 | 46.2 |
+| [`frame_prediction`](baselines/frame_prediction) | front camera (4 past frames) | next-frame prediction error | 73.6 | 49.9 | 49.8 | 59.0 |
+| [`rgb_vjepa`](baselines/rgb_vjepa) | front camera (clip) | V-JEPA 2 latent prediction error | – | 56.0 | 62.4 | 65.9 |
+| [`multimodal`](baselines/multimodal) | camera + vehicle data | late fusion with collision and weather detectors | – | – | 69.6 | 69.0 |
 
-The scripts read the dataset from `--data-root`. Without `--download` they
-expect the parts they need to be there already and stop with an error naming the
-missing parts; with it, they fetch those parts first (via the dev kit). Parts
-already present, whether fetched by the dev kit or extracted by hand, are never
-downloaded again.
+AUROC (%) pooled over the whole test split, as in Table 3 of the paper. `weather_prediction` is
+the weather detector used inside `multimodal`.
 
-- `--data-root PATH` — where the dataset lives / is downloaded to (default
-  `./data`).
-- `--download` — download missing dataset parts into `--data-root` before
-  running.
-
-### Checkpoints
-
-`download_checkpoints.sh` fetches the published checkpoints
-(`rgb_deeplabv3`, `frame_prediction`, `lidar_panoptic`) into `baselines/<method>/checkpoints/`, where `evaluate.py`
-looks for them. `multimodal` reuses the `rgb_mask2former`, `rgb_vjepa` (or
-`frame_prediction`) and `weather_prediction` checkpoints directly, no separate download. The
-`rgb_mask2former`, `rgb_vjepa` and `weather_prediction` baselines have
-no published checkpoint — train them locally.
-Override the host with the `CARLANOMALY_BASE_URL` environment variable.
-
-### Training
+## Setup
 
 ```bash
-python baselines/rgb_deeplabv3/train.py --gpu 0 --batch-size 16
+git clone https://github.com/carlanomaly/baselines.git && cd baselines
+conda create -n carlanomaly python=3.11 && conda activate carlanomaly
+pip install -r requirements.txt   # dev kit + baseline dependencies
+pip install -e .                  # makes baselines.<method> importable
+./download_checkpoints.sh         # published weights into baselines/<method>/checkpoints/
 ```
 
-The `rgb_deeplabv3` and `rgb_mask2former` baselines share a class map,
-committed at `baselines/rgb_deeplabv3/class_map.json`. Regenerate it with
-`python baselines/rgb_deeplabv3/discover_classes.py` if the dataset's class
-set ever changes. Frame prediction supports multi-GPU via `torchrun`.
+Run every script from the repository root. Scripts read the dataset from `--data-root` (default
+`./data`). Add `--download` to fetch any missing dataset parts there first; without it, a missing
+part stops the script with a message saying which one. Parts you downloaded or extracted yourself
+are never fetched again.
 
-### GPU selection
+## Evaluate
 
-Scripts take `--gpu <index>`. To pin a specific device by UUID, set
-`CUDA_VISIBLE_DEVICES=<UUID>` (which reindexes visible devices, so `--gpu 0` is
-then correct).
+```bash
+python baselines/rgb_deeplabv3/evaluate.py --gpu 0 --data-root /data/carlanomaly
+```
 
-## Baselines
+Each run writes `results*.json` (all metrics, overall and per anomaly type) and
+`scores_{sensor,timestep,scenario}*.feather` (the raw scores) next to its script. These are the
+commands behind the paper's numbers:
 
-| Dir | Method | Anomaly score |
-|-----|--------|---------------|
-| `rgb_deeplabv3/` | DeepLabV3-ResNet50 semantic segmentation | per-pixel **MaxLogit** (`-max_c logits`) |
-| `rgb_mask2former/` | Mask2Former-Swin semantic segmentation | per-pixel **RbA** (`-Σ_k tanh f_k`) |
-| `frame_prediction/` | U-Net future-frame prediction | per-pixel MSE (`(pred − target)²`) |
-| `rgb_vjepa/` | V-JEPA 2 latent future prediction | per-frame L2 latent prediction error |
-| `multimodal/` | late fusion of seg / temporal / collision / weather detectors | per-scenario quantile-then-max fusion |
-| `weather_prediction/` | weather-prediction baseline | — |
-| `lidar_panoptic/` | pretrained Mask4Former (4D panoptic LiDAR segmentation) | per-point negative panoptic confidence |
+```bash
+python baselines/rgb_deeplabv3/evaluate.py
+python baselines/rgb_mask2former/evaluate.py --out-suffix _swinl_full_rba
+python baselines/lidar_panoptic/evaluate.py          # several hours; --sample-stride 10 for a preview
+python baselines/frame_prediction/evaluate.py
+python baselines/rgb_vjepa/evaluate.py --out-suffix _indomain_mean
+python baselines/multimodal/evaluate.py              # last: reuses the scores of the runs above
+```
 
-Each baseline provides `train.py` and/or `evaluate.py` plus a `model.py`.
-`multimodal` fuses `rgb_mask2former` (seg), `rgb_vjepa` or `frame_prediction`
-(temporal), collisions and `weather_prediction` — see `baselines/multimodal/evaluate.py`.
+`multimodal` reads the Mask2Former and V-JEPA score files under these names, so keep the suffixes.
 
-### `rgb_mask2former`
+## Train
 
-`rgb_mask2former` pairs a [Mask2Former](https://arxiv.org/abs/2112.01527)
-semantic-segmentation model with the **RbA** ("Rejected by All",
-[Nayal et al., ICCV 2023](https://arxiv.org/abs/2211.14293)) anomaly score, a
-strong entry on the SegmentMeIfYouCan / Fishyscapes leaderboards. Mask2Former
-comes from HuggingFace `transformers`, so unlike `lidar_panoptic` there is
-nothing vendored. A few things worth knowing:
+`download_checkpoints.sh` provides the weights for `rgb_deeplabv3`, `frame_prediction` and
+`lidar_panoptic`. Train the others yourself; each `train.py` saves its checkpoint where
+`evaluate.py` looks for it, and the Mask2Former defaults reproduce the paper's checkpoint:
 
-- **RbA needs no outlier supervision.** It reads Mask2Former's per-query class
-  distributions as one-vs-all classifiers and calls a pixel anomalous when
-  every known class rejects it, so `train.py` is ordinary closed-set
-  segmentation — the same task `rgb_deeplabv3` trains DeepLabV3 on. Only the
-  inference-time score differs.
-- **Two arms.** The default scores a checkpoint trained on CarlAnomaly;
-  `--zero-shot` scores the published Cityscapes weights instead. The gap
-  between them measures the sim-to-real gap. Training in-domain matters because
-  closed-set mIoU is invariant to monotone rescaling of the logits while RbA
-  and MaxLogit are functions of logit magnitude — a good zero-shot mIoU would
-  not show that the *anomaly scores* transfer. `--zero-shot` skips closed-set
-  mIoU, since the 19 Cityscapes classes do not map onto CarlAnomaly's 29.
-- **`--score maxlogit`** applies `rgb_deeplabv3`'s older scoring rule to the
-  same semantic map, which separates the effect of the backbone from the effect
-  of the scoring rule.
-- HuggingFace publishes no ResNet-50 Mask2Former (the Cityscapes-semantic
-  lineup is Swin-only), so there is no strictly backbone-matched comparison
-  against DeepLabV3-ResNet50; Swin-T is the closest in scale.
-- no published checkpoint — train it locally with `train.py`.
+```bash
+python baselines/rgb_mask2former/train.py --gpu 0     # ~11 h on one GPU; --stride 10 for a quick run
+python baselines/rgb_vjepa/train.py --gpu 0
+python baselines/weather_prediction/train.py --gpu 0
+```
 
-### `lidar_panoptic`
+`rgb_deeplabv3` and `frame_prediction` can be retrained the same way; `frame_prediction` also runs
+on several GPUs with `torchrun --nproc_per_node=4 baselines/frame_prediction/train.py`. Every
+`train.py` holds out the same 5% of the training drives for validation, and `multimodal`
+calibrates on exactly those, so keep the default `--val-fraction`.
 
-`lidar_panoptic/evaluate.py` scores a pretrained
-[Mask4Former](https://github.com/YilmazKadir/Mask4Former) checkpoint (MIT
-license). The model code is vendored at `baselines/_vendor/mask4former/` —
-see that directory's `NOTICE.md` for provenance and attribution. A few things
-worth knowing:
+<details>
+<summary><b>Notes on individual baselines</b></summary>
 
-- requires `spconv-cu124`, `fpsample`, and `omegaconf` (already in
-  `requirements.txt`) — spconv 2.x doesn't bind to PyTorch's C++ ABI, so this
-  works fine alongside a much newer torch than the checkpoint was originally
-  trained under;
-- processes one frame at a time (no batching), so a full run across the test
-  split takes several hours. Use `--sample-stride N` to evaluate every Nth
-  frame for a quick preview before committing to a full run;
-- uses single-frame inference even though the checkpoint was trained on
-  2-sweep concatenated input — see the module docstring for the tradeoff.
+- **`rgb_mask2former`** fine-tunes a Cityscapes-pretrained Mask2Former (Swin-L, from HuggingFace
+  `transformers`) on ordinary closed-set segmentation and scores pixels with RbA
+  ([Nayal et al., ICCV 2023](https://arxiv.org/abs/2211.14293)), which needs no outlier data.
+  `--zero-shot` scores the Cityscapes weights without fine-tuning; `--score maxlogit` swaps in
+  DeepLabV3's scoring rule.
+- **`lidar_panoptic`** uses [Mask4Former](https://github.com/YilmazKadir/Mask4Former) (MIT),
+  vendored in `baselines/_vendor/mask4former/` (see its `NOTICE.md`). It feeds two consecutive,
+  ego-motion-compensated scans, as the model was trained, and scores the points of the current one.
+  It processes one frame at a time; split long runs over GPUs with `--num-shards N --shard i`, then
+  combine them with `--merge --num-shards N`.
+- **`multimodal`** is a diagnostic late-fusion baseline: normalized Mask2Former and V-JEPA 2
+  scores plus collision and weather-change detectors, showing how simulator metadata exposes
+  anomalies that no single sensor sees.
+- **GPU selection:** `--gpu N` counts the *visible* devices; use `CUDA_VISIBLE_DEVICES` to choose
+  which physical GPUs are visible.
 
-## Evaluation tiers
+</details>
 
-Scores are evaluated at four tiers — **sample** (pixel/point), **sensor**,
-**timestep**, and **scenario** — via the `carlanomaly.evaluator` module.
+## Citation
 
-## Artifacts (not tracked)
+```bibtex
+@misc{kirchheim2026carlanomaly,
+  title         = {CarlAnomaly: A Large-Scale Multimodal Anomaly Detection Benchmark for Autonomous Driving},
+  author        = {Konstantin Kirchheim and Theo Langer and Max Peter Ronecker and Benjamin Noack and Daniel Watzenig and Frank Ortmeier},
+  year          = {2026},
+  eprint        = {2612.06583},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CV},
+  url           = {https://arxiv.org/abs/2612.06583}
+}
+```
 
-Model weights (`*.pt`), score tables (`*.feather`), `results.json`, and
-TensorBoard `runs/` are git-ignored; regenerate them with the train/evaluate
-scripts.
+## License
+
+The code is released under the [MIT License](LICENSE); vendored third-party code keeps its own
+license (see `baselines/_vendor/`). The CarlAnomaly dataset is released under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
