@@ -5,7 +5,7 @@ The anomaly score is the normalized squared prediction residual (image ->
 predicted weather vs true weather), summed over target columns — a frame
 where the model's from-image weather estimate is far off is scored as more
 anomalous. This is a real, non-oracle detector (unlike ``multimodal``'s
-rule-based ``weather_frame_scores``, which reads the ground-truth weather
+rule-based ``weather_change_frame_scores``, which reads the ground-truth weather
 delta directly); it's expected to do best on ``change-weather``, the
 scenario type it's actually built to catch.
 

@@ -12,8 +12,7 @@ Four per-frame detectors:
   fine-tuned predictor, mean over tokens; ``--temporal-detector vjepa``), or
   the earlier future-frame-prediction error (``frame_prediction/``,
   ``--temporal-detector ffp``). A temporal detector next to the spatial one,
-  so the two learned channels are not redundant in what they can catch (see
-  ``rgb_vjepa/`` and ``rgb_mask2former/``'s READMEs). Neither can score
+  so the two learned channels are not redundant in what they can catch. Neither can score
   a scenario's leading frames (no context yet); those get a normalized score
   of ``0.0`` ("no signal") in the fused score.
 - **collision** — ``--collision-active-score`` (``2.0``) if any collision that
@@ -41,9 +40,7 @@ normal-only) — scenarios those networks never saw, and never the test set.
 weather and collision are "did an event happen" detectors and are exactly
 ``0.0`` unless they fire: ``max()`` is an OR over the four detectors, and
 OR-ing several noisy continuous signals compounds their false-positive rate on
-normal scenarios far more than it helps the true positives (a first version
-that fed the weather model's continuous residual straight into the fusion
-measurably hurt). A firing event detector scores at least ``2.0``
+normal scenarios far more than it helps the true positives. A firing event detector scores at least ``2.0``
 (``--weather-active-score``, ``--collision-active-score``) so it strictly
 outranks seg/temporal frames that merely saturate their own ``[0, 1]``
 percentile ceiling; at ``1.0`` a collision would only tie with them.
@@ -713,7 +710,7 @@ def main() -> None:
         },
     }[args.weather_detector]
     results["_config"] = {
-        "seg_model": "rgb_mask2former (Mask2Former Swin-L, full-set) + " + args.mask2former_score,
+        "seg_model": f"rgb_mask2former ({Path(args.mask2former_checkpoint).name}) + {args.mask2former_score}",
         "temporal_detector": temporal,
         "temporal_model": (
             f"rgb_vjepa (V-JEPA 2, fine-tuned predictor, {args.vjepa_reduction} over tokens)"

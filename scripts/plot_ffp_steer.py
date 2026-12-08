@@ -1,4 +1,4 @@
-"""Paper-ready 3-row grid for steer-driver: observed / FFP prediction / per-pixel error.
+"""3-row grid for steer-driver: observed / FFP prediction / per-pixel error.
 
 Usage:
     python scripts/plot_ffp_steer.py [--key KEY] [--out OUT.pdf]

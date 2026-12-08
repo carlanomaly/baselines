@@ -2,8 +2,8 @@
 
 For each pixel, the anomaly score is the squared prediction error.
 Pixel AUROC/AUPR/FPR95 are pooled over every pixel in the test split (all
-frames, including anomaly-free ones), not averaged per frame. Frame-level score
-is derived as max over all pixels by the evaluator.
+frames, including anomaly-free ones), not averaged per frame. Sensor, timestep
+and scenario scores reduce the pixel scores with ``--reduction`` (default ``max``).
 
 Usage:
     python baselines/frame_prediction/evaluate.py [--batch-size 16] [--gpu 0]

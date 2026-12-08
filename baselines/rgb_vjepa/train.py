@@ -117,7 +117,7 @@ def main() -> None:
         "--targets-per-clip",
         type=int,
         default=6,
-        help="random target slices scored per clip per step; None scores all (~24) — expensive, rarely worth it",
+        help="random target slices scored per clip per step; 0 scores all (~24): expensive, rarely worth it",
     )
     parser.add_argument("--pretrained", type=str, default=DEFAULT_PRETRAINED)
     parser.add_argument("--gpu", type=int, default=0)
@@ -198,7 +198,7 @@ def main() -> None:
         for step, batch in enumerate(pbar):
             videos = batch["video"].to(device, non_blocking=True)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
-                pred, tgt = predict_and_target(model, videos, args.context_slices, args.targets_per_clip)
+                pred, tgt = predict_and_target(model, videos, args.context_slices, args.targets_per_clip or None)
                 loss = F.smooth_l1_loss(pred.float(), tgt.float())
 
             optimizer.zero_grad()

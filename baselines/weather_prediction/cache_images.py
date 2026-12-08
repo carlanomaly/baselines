@@ -1,4 +1,4 @@
-"""Pre-resize all front-camera frames to 224×224 JPEG on fast NVMe storage.
+"""Pre-resize all front-camera frames to 224×224 JPEGs for faster training.
 
 Run once before training. Idempotent — skips already-cached files.
 

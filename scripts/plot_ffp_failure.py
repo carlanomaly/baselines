@@ -1,4 +1,4 @@
-"""Paper-ready 2-row grid: observed vs. FFP-predicted frames with outlier scores.
+"""2-row grid: observed vs. FFP-predicted frames with outlier scores.
 
 Usage:
     python scripts/plot_ffp_failure.py [--out OUT.pdf]

@@ -16,7 +16,6 @@ detector).
   `datasets/collate.py`. No training, loss, matcher, or dataset-loading code
   is included — only what's needed to construct the model and run inference.
 
-Not covered here: the pretrained checkpoint (`mask4former_carla.ckpt`,
-fetched via `download_checkpoints.sh`) was trained on a CARLA-converted
-dataset separately from this benchmark; see `baselines/lidar_panoptic/` and
-`baselines/multimodal/` for how it's used.
+Not covered here: the pretrained checkpoint (`mask4former.pt`, fetched via
+`download_checkpoints.sh`) was trained separately; see
+`baselines/lidar_panoptic/` for how it's used.

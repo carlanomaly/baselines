@@ -1,4 +1,4 @@
-"""Paper-ready FFP score vs. anomaly labels for one scenario.
+"""FFP score vs. anomaly labels for one scenario.
 
 Usage:
     python scripts/plot_ffp_timeline.py [--scenario SCENARIO_ID] [--out OUT.pdf]

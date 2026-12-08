@@ -42,8 +42,8 @@ IMAGENET_STD = [0.229, 0.224, 0.225]
 class WeatherDatasetPair(Dataset):
     """RGB frame (front camera) + weather targets.
 
-    When cache_root is set, loads pre-resized 224×224 JPEGs from fast storage
-    instead of decoding full-res frames from slow HDD.
+    When cache_root is set, loads pre-resized 224×224 JPEGs instead of decoding
+    full-resolution frames.
     """
 
     def __init__(

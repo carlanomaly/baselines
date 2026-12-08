@@ -8,8 +8,7 @@ Per-point anomaly scores (higher = more anomalous), all from one forward pass:
   ``rgb_mask2former`` applies to Mask2Former (``maxlogit_from_map``).
 - ``rba``: ``-sum_k tanh f_k(x)`` on the same map (Rejected by All).
 - ``confidence``: negative panoptic confidence
-  ``-max_q max_k softmax(class_q)_k * sigmoid(mask_q(x))``, the score of the
-  original (October 2026) runs.
+  ``-max_q max_k softmax(class_q)_k * sigmoid(mask_q(x))``.
 
 Point AUROC/AUPR/FPR95 are pooled over every point in the test split, not
 averaged per frame. Sensor/timestep scores are the max over the frame's points,
@@ -19,7 +18,7 @@ Input window. The checkpoint was trained on 2 merged sweeps (frames t-1 and t,
 ego-motion-compensated with poses reconstructed from GNSS + IMU, a ``time``
 feature 0/1 marking the sweep). ``--window 2`` reproduces that input: both
 scans are mapped into a common frame with :func:`ego_poses` (same convention
-as the training fork's ``scripts/ego_pose.py``), concatenated (t-1 first,
+as the Mask4Former training code), concatenated (t-1 first,
 time 0; t second, time 1) and centred on their mean, as in training; only the
 points of frame t are scored. Frame 0 of a scenario has no predecessor and is
 fed alone with time 1. ``--window 1`` is the original single-scan input
@@ -92,7 +91,7 @@ from datasets.collate import voxelize  # noqa: E402
 from models.mask4former import Mask4Former  # noqa: E402
 from models.res16unet import Res16UNet34C  # noqa: E402
 
-VOXEL_SIZE = 0.05  # matches mask4former/conf/data/carla.yaml
+VOXEL_SIZE = 0.05  # voxel size the checkpoint was trained with
 SCORES = ("maxlogit", "rba", "confidence")
 
 # Architecture args read directly off the checkpoint's state_dict shapes; no
@@ -124,9 +123,9 @@ def ego_poses(scenario_path: Path) -> np.ndarray:
     """``(n_frames, 4, 4)`` sensor-to-world poses from ``gnss.feather`` +
     ``imu.feather`` (``world = R @ local + t``; pitch/roll assumed 0).
 
-    Copy of ``reconstruct_ego_poses`` in the training fork's
-    ``scripts/ego_pose.py`` (CARLA's GNSS geo-reference with lat0 = lon0 = 0,
-    yaw = compass - pi/2), so evaluation merges sweeps exactly as training did.
+    Same reconstruction as used to train the checkpoint (CARLA's GNSS
+    geo-reference with lat0 = lon0 = 0, yaw = compass - pi/2), so evaluation
+    merges sweeps exactly as training did.
     """
     gnss = pd.read_feather(scenario_path / "gnss.feather")
     compass = pd.read_feather(scenario_path / "imu.feather")["compass"].to_numpy()

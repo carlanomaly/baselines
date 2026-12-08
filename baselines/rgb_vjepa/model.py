@@ -25,10 +25,8 @@ from __future__ import annotations
 import torch
 from transformers import VJEPA2Model
 
-# ViT-L is the default: the encoder is frozen, so its cost is pure inference, and
-# the Mask2Former work showed the larger backbone did not pay for itself.
+# ViT-L backbone; the encoder is frozen, so its cost is pure inference.
 DEFAULT_PRETRAINED = "facebook/vjepa2-vitl-fpc64-256"
-LARGE_PRETRAINED = "facebook/vjepa2-vitg-fpc64-256"
 
 _ENCODER_PREFIX = "encoder"
 
@@ -39,8 +37,7 @@ def build_model(pretrained: str = DEFAULT_PRETRAINED) -> VJEPA2Model:
     Raises if encoder weights were not actually found in the checkpoint.
     ``transformers`` reports unmappable keys as MISSING in a log line and then
     silently random-initializes them, which yields a model that runs and produces
-    plausible numbers with a random backbone — the exact failure that cost hours
-    on the Mask2Former baseline.
+    plausible numbers with a random backbone.
     """
     model, info = VJEPA2Model.from_pretrained(pretrained, output_loading_info=True)
 

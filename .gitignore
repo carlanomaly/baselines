@@ -34,3 +34,8 @@ results*.json
 
 # Claude Code
 CLAUDE.md
+
+# Outputs of the analysis scripts (regenerate with scripts/*.py)
+scripts/*.csv
+scripts/*.png
+scripts/*.pdf

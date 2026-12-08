@@ -2,10 +2,9 @@
 first onset does the detector's timestep score cross a threshold calibrated
 to a target false-positive rate on normal data?
 
-Motivated by a reviewer comment: the four-tier sampling design is not fully
-exploited by AUROC/AUPR/FPR95, which are rank-based and pool every timestep
-into one flat binary problem, discarding *when within a scenario* a positive
-was scored. This reuses each baseline's already-cached ``scores_timestep*
+AUROC/AUPR/FPR95 are rank-based and pool every timestep into one flat binary
+problem, discarding *when within a scenario* a positive was scored; the delay
+curves measure exactly that. This reuses each baseline's already-cached ``scores_timestep*
 .feather`` (scenario_id, timestep_id, score, label, anomaly_type) -- no
 model rerun, no GPU.
 

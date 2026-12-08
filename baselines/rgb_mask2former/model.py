@@ -13,7 +13,7 @@ no outlier supervision — it is an inference-time score on top of an ordinary
 closed-set segmentation model, so training is exactly the same supervised task
 the ``rgb_deeplabv3`` baseline solves.
 
-``maxlogit_score`` applies the older MaxLogit rule to the same semantic map, so
+``maxlogit_from_map`` applies the older MaxLogit rule to the same semantic map, so
 one trained model fills both columns of a backbone × scoring-rule comparison
 against ``rgb_deeplabv3``'s DeepLabV3.
 """
@@ -120,13 +120,3 @@ def maxlogit_from_map(sem: torch.Tensor) -> torch.Tensor:
 # Keyed on the semantic map rather than on raw outputs so that evaluation can
 # derive the anomaly score and the closed-set argmax from a single forward pass.
 SCORE_FNS = {"rba": rba_from_map, "maxlogit": maxlogit_from_map}
-
-
-def rba_score(outputs, size: tuple[int, int]) -> torch.Tensor:
-    """Convenience: :func:`semantic_map` followed by :func:`rba_from_map`."""
-    return rba_from_map(semantic_map(outputs, size))
-
-
-def maxlogit_score(outputs, size: tuple[int, int]) -> torch.Tensor:
-    """Convenience: :func:`semantic_map` followed by :func:`maxlogit_from_map`."""
-    return maxlogit_from_map(semantic_map(outputs, size))

@@ -3,9 +3,6 @@
 Each public function returns a ``dict[(scenario_id, frame_id) -> float]`` of
 per-frame anomaly scores:
 
-- :func:`run_seg_frame_scores` / :func:`run_point_frame_scores` — learned MaxLogit-
-  style detectors (reduced by ``max`` over the frame). Used to score an
-  arbitrary index (e.g. the validation subset for normalization).
 - :func:`collision_frame_scores` — ``1.0`` if any collision that frame.
 - :func:`weather_change_frame_scores` — how far the logged weather vector has
   moved since the scenario's first timestep, in units of its per-column std on
@@ -39,17 +36,10 @@ from carlanomaly.datasets.rgb import RGBDataset
 from carlanomaly.datasets.weather import WeatherDataset
 from carlanomaly.index import ScenarioIndex
 from torch.utils.data import DataLoader, Dataset
-from torchvision.models.segmentation import deeplabv3_resnet50
 from torchvision.transforms.functional import normalize as _imagenet_normalize
 from tqdm import tqdm
 
 from baselines.frame_prediction.model import UNetFFP
-from baselines.lidar_panoptic.evaluate import (
-    EvalDataset as _PanopticEvalDataset,
-    build_model as _build_panoptic_model,
-    compute_point_scores,
-    eval_collate as _panoptic_eval_collate,
-)
 from baselines.rgb_mask2former.evaluate import compute_pixel_scores as _mask2former_pixel_scores
 from baselines.rgb_mask2former.model import build_model as _build_mask2former_model
 from baselines.weather_prediction.evaluate import WeatherEvalPair
@@ -60,131 +50,8 @@ TARGET_H, TARGET_W = 540, 960
 
 
 # ---------------------------------------------------------------------------
-# Learned MaxLogit detectors (segmentation + point cloud)
-# ---------------------------------------------------------------------------
-
-
-def _build_seg_model(num_classes: int) -> torch.nn.Module:
-    model = deeplabv3_resnet50(weights=None, aux_loss=True)
-    model.classifier[4] = torch.nn.Conv2d(256, num_classes, kernel_size=1)
-    model.aux_classifier[4] = torch.nn.Conv2d(256, num_classes, kernel_size=1)
-    return model
-
-
-def _load_state(model: torch.nn.Module, ckpt: dict) -> None:
-    state = {k.removeprefix("_orig_mod."): v for k, v in ckpt["model_state_dict"].items()}
-    model.load_state_dict(state)
-
-
-class _SegScoreDataset(Dataset):
-    """Front-camera RGB resized to the seg model's input resolution."""
-
-    def __init__(self, index: ScenarioIndex) -> None:
-        self._index = index
-        self._rgb = RGBDataset(index=index, direction="front")
-
-    @property
-    def index(self) -> ScenarioIndex:
-        return self._index
-
-    def __len__(self) -> int:
-        return len(self._index)
-
-    def __getitem__(self, idx: int) -> dict:
-        rgb = self._rgb[idx].squeeze(0)
-        rgb = F.interpolate(
-            rgb.unsqueeze(0),
-            size=(TARGET_H, TARGET_W),
-            mode="bilinear",
-            align_corners=False,
-        ).squeeze(0)
-        return {"rgb": rgb}
-
-
-@torch.no_grad()
-def run_seg_frame_scores(
-    index: ScenarioIndex,
-    ckpt: dict,
-    device: torch.device,
-    batch_size: int = 16,
-    num_workers: int = 8,
-    desc: str = "seg",
-) -> dict[FrameKey, float]:
-    """MaxLogit frame scores (max over pixels) for every frame in ``index``.
-
-    ``max`` over bilinearly-upsampled pixel scores equals ``max`` at the model's
-    native resolution, so we reduce at low resolution (identical result, cheaper).
-    """
-    model = _build_seg_model(ckpt["num_classes"])
-    _load_state(model, ckpt)
-    model = model.to(device).eval()
-
-    ds = WithIdentifiers(_SegScoreDataset(index))
-    loader = DataLoader(
-        ds,
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=num_workers,
-        pin_memory=True,
-        collate_fn=carlanomaly_collate_fn,
-        persistent_workers=num_workers > 0,
-    )
-
-    scores: dict[FrameKey, float] = {}
-    for batch in tqdm(loader, desc=desc, unit="batch"):
-        images = batch["data"]["rgb"].to(device, non_blocking=True)
-        logits = model(images)["out"]  # (B, C, h, w)
-        # MaxLogit anomaly score: negative max-over-classes logit (higher = more
-        # anomalous), matching the standalone rgb_deeplabv3 baseline.
-        pixel_scores = -logits.amax(dim=1)  # (B, h, w)
-        frame = pixel_scores.amax(dim=(-1, -2)).cpu().tolist()  # (B,)
-        timestep_ids = batch["timesteps"][:, 0].tolist()
-        for sid, fid, s in zip(batch["scenario_id"], timestep_ids, frame):
-            scores[(sid, int(fid))] = float(s)
-    return scores
-
-
-@torch.no_grad()
-def run_point_frame_scores(
-    index: ScenarioIndex,
-    ckpt: dict,
-    device: torch.device,
-    batch_size: int = 8,
-    num_workers: int = 8,
-    desc: str = "point",
-) -> dict[FrameKey, float]:
-    """Mask4Former panoptic-confidence frame scores (max over real points) for
-    every frame in ``index``. ``batch_size`` is a no-op (kept for call-site
-    compatibility): Mask4Former processes one frame at a time, same as the
-    standalone ``lidar_panoptic`` baseline it shares its scoring code with."""
-    model = _build_panoptic_model(ckpt)
-    model = model.to(device).eval()
-
-    ds = WithIdentifiers(_PanopticEvalDataset(index))
-    loader = DataLoader(
-        ds,
-        batch_size=1,
-        shuffle=False,
-        num_workers=num_workers,
-        pin_memory=True,
-        collate_fn=_panoptic_eval_collate,
-        persistent_workers=num_workers > 0,
-    )
-
-    scores: dict[FrameKey, float] = {}
-    for batch in tqdm(loader, desc=desc, unit="frame"):
-        point_scores = compute_point_scores(model, batch, device)
-        sid = batch["scenario_id"]
-        fid = batch["timestep_id"]
-        scores[(sid, int(fid))] = float(point_scores.max())
-    return scores
-
-
-# ---------------------------------------------------------------------------
-# Modernized learned detectors: Mask2Former+RbA replaces the DeepLabV3 ``seg``
-# detector above, and the FFP U-Net replaces the LiDAR/Mask4Former ``point``
-# detector with a temporal one. ``run_seg_frame_scores``/``run_point_frame_scores``
-# above are kept for reference/rollback but are no longer called by evaluate.py.
+# Learned detectors: Mask2Former + RbA (segmentation), FFP U-Net and V-JEPA 2
+# (temporal)
 # ---------------------------------------------------------------------------
 
 _IMAGENET_MEAN = [0.485, 0.456, 0.406]
@@ -228,8 +95,8 @@ def run_mask2former_frame_scores(
     desc: str = "mask2former",
 ) -> dict[FrameKey, float]:
     """RbA/MaxLogit frame scores (max over pixels) for every frame in ``index``,
-    using an ``rgb_mask2former`` checkpoint. Replaces ``run_seg_frame_scores``
-    (DeepLabV3) as the multimodal baseline's segmentation-based detector."""
+    using an ``rgb_mask2former`` checkpoint: the multimodal baseline's
+    segmentation-based detector."""
     model = _build_mask2former_model(ckpt["num_classes"], pretrained=ckpt.get("pretrained"))
     state = {k.removeprefix("_orig_mod."): v for k, v in ckpt["model_state_dict"].items()}
     model.load_state_dict(state)
@@ -297,9 +164,8 @@ def run_ffp_frame_scores(
     desc: str = "ffp",
 ) -> dict[FrameKey, float]:
     """Max-pixel squared prediction-error frame scores, using the
-    ``frame_prediction`` (FFP U-Net) checkpoint. Replaces
-    ``run_point_frame_scores`` (LiDAR/Mask4Former) as the multimodal
-    baseline's temporal detector.
+    ``frame_prediction`` (FFP U-Net) checkpoint: the multimodal baseline's
+    temporal detector when V-JEPA 2 is not used.
 
     ``index`` must have been built with ``clip_len == ckpt["context_frames"] + 1``
     (unlike the other detectors, which use ``clip_len=1``) so each item is a
