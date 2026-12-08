@@ -12,7 +12,13 @@ would not establish that the anomaly scores transfer. Training here removes the
 sim-to-real question from the anomaly result instead of arguing about it.
 
 Usage:
-    python baselines/rgb_mask2former/train.py --gpu 0 --data-root carlanomaly --stride 10
+    python baselines/rgb_mask2former/train.py --gpu 0 --data-root carlanomaly
+
+The defaults reproduce the paper checkpoint ``mask2former_swin_l_full.pt``
+(Swin-L, all training frames, one epoch; ~72k steps, about 11 h on one GPU), which
+``evaluate.py`` loads by default. ``--stride 10`` trains on every 10th frame for
+a ~10x faster run; give it another ``--checkpoint-name`` so it does not
+overwrite the full-set checkpoint.
 """
 
 from __future__ import annotations
@@ -195,8 +201,10 @@ def validate(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--epochs", type=int, default=10)
-    parser.add_argument("--batch-size", type=int, default=8)
+    # Defaults reproduce the paper checkpoint (mask2former_swin_l_full.pt): Swin-L,
+    # every training frame (stride 1), one epoch at batch size 4.
+    parser.add_argument("--epochs", type=int, default=1)
+    parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument(
         "--backbone-lr-mult", type=float, default=0.1, help="Mask2Former's standard recipe trains the backbone slower"
@@ -205,23 +213,23 @@ def main() -> None:
     parser.add_argument(
         "--stride",
         type=int,
-        default=10,
-        help="frame stride within each scenario; ~3000 frames per scenario "
-        "are heavily redundant temporally, so the default keeps 1 in 10",
+        default=1,
+        help="frame stride within each scenario; ~3000 frames per scenario are "
+        "heavily redundant temporally, so e.g. 10 trains ~10x faster",
     )
     parser.add_argument("--pretrained", type=str, default=DEFAULT_PRETRAINED)
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=6)
     parser.add_argument("--val-fraction", type=float, default=0.05)
-    parser.add_argument("--val-every", type=int, default=500)
+    parser.add_argument("--val-every", type=int, default=8000)
     parser.add_argument(
         "--val-max-batches",
         type=int,
-        default=None,
-        help="cap validation to N batches; the val split grows with --stride and is ~15k frames at stride 1",
+        default=100,
+        help="cap validation to N batches (0: no cap); the val split is ~15k frames at stride 1",
     )
     parser.add_argument("--max-steps", type=int, default=None, help="stop early after N optimizer steps (smoke test)")
-    parser.add_argument("--checkpoint-name", type=str, default="mask2former_swin_b.pt")
+    parser.add_argument("--checkpoint-name", type=str, default="mask2former_swin_l_full.pt")
     parser.add_argument("--log-dir", type=str, default=str(_HERE / "runs"))
     parser.add_argument(
         "--data-root",
@@ -318,7 +326,7 @@ def main() -> None:
             writer.add_scalar("train/lr", scheduler.get_last_lr()[0], global_step)
 
             if global_step % args.val_every == 0:
-                metrics = validate(model, val_loader, device, num_classes, max_batches=args.val_max_batches)
+                metrics = validate(model, val_loader, device, num_classes, max_batches=args.val_max_batches or None)
                 for k, v in metrics.items():
                     writer.add_scalar(f"val/{k}", v, global_step)
                 tqdm.write(
@@ -334,7 +342,7 @@ def main() -> None:
                 stop = True
                 break
 
-    metrics = validate(model, val_loader, device, num_classes, max_batches=args.val_max_batches)
+    metrics = validate(model, val_loader, device, num_classes, max_batches=args.val_max_batches or None)
     print(f"Final val: loss={metrics['loss']:.4f} OA={metrics['oa']:.4f} mIoU={metrics['miou']:.4f}", flush=True)
     writer.close()
 
