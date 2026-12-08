@@ -164,7 +164,12 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--num-workers", type=int, default=6)
-    parser.add_argument("--checkpoint", type=str, default=str(CHECKPOINT_DIR / "mask2former_swin_b.pt"))
+    parser.add_argument(
+        "--checkpoint",
+        type=str,
+        default=str(CHECKPOINT_DIR / "mask2former_swin_l_full.pt"),
+        help="default: the Swin-L checkpoint behind the paper's results",
+    )
     parser.add_argument(
         "--score",
         type=str,
