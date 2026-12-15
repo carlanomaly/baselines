@@ -1,0 +1,25 @@
+# CarlAnomaly dev kit (data loading + evaluation). Brings in numpy, pandas,
+# pyarrow, Pillow, torch and pytorch-ood transitively.
+carlanomaly @ git+https://github.com/carlanomaly/devkit
+
+# Baseline-specific dependencies
+torchvision
+tqdm
+tensorboard  # SummaryWriter logging in the train scripts
+matplotlib   # scripts/ (analysis plots)
+scipy        # scripts/tl_*.py
+
+# lidar_panoptic baseline (vendored Mask4Former, see
+# baselines/_vendor/mask4former/NOTICE.md). The wheel targets CUDA 12.4; pick the
+# spconv-cuXXX wheel matching your CUDA if needed. spconv 2.x doesn't bind to
+# PyTorch's C++ ABI, so this works fine alongside a much newer torch than the
+# checkpoint was originally trained under.
+spconv-cu124==2.3.8
+fpsample
+omegaconf  # needed to unpickle the Lightning checkpoint's hyper_parameters
+
+# rgb_mask2former baseline. Mask2Former is taken from HuggingFace rather than
+# the original detectron2 implementation, which does not build against current
+# torch/CUDA — so nothing needs vendoring here, and the RbA score is computed
+# directly from the model's query outputs (see that baseline's model.py).
+transformers
