@@ -1,6 +1,6 @@
 # CarlAnomaly dev kit (data loading + evaluation). Brings in numpy, pandas,
 # pyarrow, Pillow, torch and pytorch-ood transitively.
-carlanomaly @ git+https://github.com/carlanomaly/devkit
+carlanomaly>=1.0.0
 
 # Baseline-specific dependencies
 torchvision
